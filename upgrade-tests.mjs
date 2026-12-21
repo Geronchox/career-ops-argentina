@@ -8,8 +8,8 @@
  *
  * Hermetic: a temp GIT_CONFIG_GLOBAL rewrites the canonical GitHub URL to a
  * local bare mirror whose `main` ref is forced to the commit under test.
- * `apply` is pure git (curl lives only in check()), verified by spike
- * 2026-07-17. Oracle is blob equality on a changed system file — never
+ * Both check and apply use Git; old and fork source URLs resolve locally.
+ * Oracle is blob equality on a changed system file — never
  * VERSION (apply has no version gate; equal-VERSION content drift is normal).
  *
  * Usage:
@@ -24,9 +24,12 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { seedFixture, loadExpectations } from './seed-fixture.mjs';
+import { UPDATE_REPOSITORY } from './update-system.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
-const CANONICAL = 'https://github.com/santifer/career-ops.git';
+const CANONICAL = `https://github.com/${UPDATE_REPOSITORY}.git`;
+// Old releases still fetch upstream before self-reexecing into this fork.
+const LEGACY_CANONICAL = 'https://github.com/santifer/career-ops.git';
 const TAG_RE = /^career-ops-v(\d+)\.(\d+)\.(\d+)$/;
 
 function git(cwd, ...args) {
@@ -60,7 +63,7 @@ function buildMirror(work, targetSha) {
 function writeGitConfig(work, mirror) {
   const cfg = join(work, 'gitconfig');
   const url = pathToFileURL(mirror).href;
-  writeFileSync(cfg, `[user]\n\tname = upgrade-tests\n\temail = upgrade-tests@career-ops.test\n[url "${url}"]\n\tinsteadOf = ${CANONICAL}\n[safe]\n\tdirectory = *\n`);
+  writeFileSync(cfg, `[user]\n\tname = upgrade-tests\n\temail = upgrade-tests@career-ops.test\n[url "${url}"]\n\tinsteadOf = ${CANONICAL}\n\tinsteadOf = ${LEGACY_CANONICAL}\n[safe]\n\tdirectory = *\n`);
   return cfg;
 }
 

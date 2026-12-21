@@ -22,6 +22,7 @@ try {
           title: 'Staff AI Engineer',
           remote: true,
           countries: 'Remote',
+          seniority: { data: { attributes: { name: '  Senior  ' } } },
           company: { data: { attributes: { name: 'Acme Corp' } } },
         },
         links: { public_url: 'https://www.getonbrd.com/jobs/acme-staff-ai-engineer' },
@@ -32,6 +33,7 @@ try {
           remote: false,
           countries: ['Chile'],                            // live API sends an array of country names
           published_at: 1700000000,                        // epoch seconds → postedAt in ms
+          seniority: { data: { attributes: { name: '   ' } } }, // empty → omitted
           company: { data: { attributes: { name: '' } } }, // empty → falls back to entry.name
         },
         links: { public_url: '  https://www.getonbrd.com/jobs/beta-platform-engineer  ' },
@@ -54,8 +56,8 @@ try {
     { fetchJson: async (url, opts) => { capturedUrl = url; capturedOpts = opts; return sample; } },
   );
 
-  if (capturedUrl === 'https://www.getonbrd.com/api/v0/categories/programming/jobs?per_page=100&expand[]=company&page=1')
-    pass('getonbrd.fetch() requests the board-wide category feed URL (page 1)');
+  if (capturedUrl === 'https://www.getonbrd.com/api/v0/categories/programming/jobs?per_page=100&expand[]=company&expand[]=seniority&page=1')
+    pass('getonbrd.fetch() requests the board-wide category feed with company and seniority expanded');
   else fail(`getonbrd.fetch() requested ${JSON.stringify(capturedUrl)}`);
 
   if (capturedOpts && capturedOpts.redirect === 'error')
@@ -66,15 +68,16 @@ try {
     pass('getonbrd.fetch() keeps 2 valid jobs (drops empty-title + non-absolute-url rows)');
   else fail(`getonbrd.fetch() returned ${fetched.length} jobs (expected 2)`);
 
-  if (fetched[0] && Object.keys(fetched[0]).sort().join(',') === 'company,location,title,url')
-    pass('getonbrd.fetch() returns the normalized { title, url, company, location } shape');
+  if (fetched[0] && Object.keys(fetched[0]).sort().join(',') === 'company,location,seniority,title,url')
+    pass('getonbrd.fetch() includes normalized seniority when supplied');
   else fail(`getonbrd.fetch() row 0 keys = ${JSON.stringify(fetched[0] && Object.keys(fetched[0]))}`);
 
   if (fetched[0]?.title === 'Staff AI Engineer'
       && fetched[0]?.url === 'https://www.getonbrd.com/jobs/acme-staff-ai-engineer'
       && fetched[0]?.company === 'Acme Corp'
-      && fetched[0]?.location === 'Remote')
-    pass('getonbrd.fetch() maps title/url/company and uses "Remote" when remote===true');
+      && fetched[0]?.location === 'Remote'
+      && fetched[0]?.seniority === 'Senior')
+    pass('getonbrd.fetch() maps title/url/company, trims seniority and uses "Remote" when remote===true');
   else fail(`getonbrd.fetch() row 0 = ${JSON.stringify(fetched[0])}`);
 
   if (fetched[1]?.title === 'Platform Engineer'
@@ -90,6 +93,10 @@ try {
     pass('getonbrd.fetch() joins the countries array into location when not remote');
   else fail(`getonbrd.fetch() row 1 location = ${JSON.stringify(fetched[1]?.location)}`);
 
+  if (!Object.hasOwn(fetched[1], 'seniority'))
+    pass('getonbrd.fetch() omits empty seniority labels');
+  else fail(`getonbrd.fetch() row 1 should omit empty seniority, got ${JSON.stringify(fetched[1]?.seniority)}`);
+
   if (fetched[1]?.postedAt === 1700000000 * 1000)
     pass('getonbrd.fetch() maps published_at (epoch seconds) to postedAt in ms');
   else fail(`getonbrd.fetch() row 1 postedAt = ${JSON.stringify(fetched[1]?.postedAt)}`);
@@ -101,6 +108,10 @@ try {
   if (noName[0]?.company === 'Get on Board')
     pass('getonbrd.fetch() defaults company to "Get on Board" when name and entry.name are both missing');
   else fail(`getonbrd.fetch() default company = ${JSON.stringify(noName[0]?.company)}`);
+
+  if (!Object.hasOwn(noName[0], 'seniority'))
+    pass('getonbrd.fetch() remains compatible with payloads that omit seniority');
+  else fail(`getonbrd.fetch() should omit absent seniority, got ${JSON.stringify(noName[0]?.seniority)}`);
 
   let badResponseThrew = false;
   try {
@@ -149,4 +160,3 @@ try {
 } catch (e) {
   fail(`getonbrd provider tests crashed: ${e.message}`);
 }
-

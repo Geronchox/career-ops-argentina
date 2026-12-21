@@ -92,3 +92,31 @@ export function resolveProvider(entry, providers, { skipIds = [] } = {}) {
   }
   return null;
 }
+
+/**
+ * Ask providers, in their deterministic Map order, for evidence about one
+ * exact posting URL. This is deliberately independent of fetch(): catalogue
+ * scans and single-posting capture have different cost and completeness
+ * contracts.
+ *
+ * A provider returns null only when it does not recognize the URL. Any error
+ * propagates so a provider that owns the URL family fails closed rather than
+ * silently degrading to a generic browser capture.
+ *
+ * @param {string} url
+ * @param {Map<string, object>} providers
+ * @param {object} ctx
+ * @returns {Promise<object|null>}
+ */
+export async function resolvePostingCapture(url, providers, ctx) {
+  for (const provider of providers.values()) {
+    if (typeof provider.capturePosting !== 'function') continue;
+    const capture = await provider.capturePosting(url, ctx);
+    if (capture === null) continue;
+    if (!capture || typeof capture !== 'object' || Array.isArray(capture)) {
+      throw new Error(`${provider.id}: capturePosting() must return an object or null`);
+    }
+    return capture;
+  }
+  return null;
+}

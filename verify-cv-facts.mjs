@@ -369,10 +369,95 @@ function sourceContainsFact(sourceText, value) {
   return new RegExp(`(?:^|[^\\p{L}\\p{N}+#/-])${escaped}(?=$|[^\\p{L}\\p{N}+#/-])`, 'iu').test(sourceText);
 }
 
+/** Normalize an HTTP(S) candidate link for source comparison. */
+function normalizeUrlClaim(value) {
+  let raw = String(value ?? '').trim().replace(/&amp;/gi, '&');
+  if (!raw || /^(?:mailto:|tel:|#)/i.test(raw)) return null;
+  raw = raw.replace(/[),.;:!?]+$/g, '');
+  if (/^www\./i.test(raw)) raw = `https://${raw}`;
+  try {
+    const url = new URL(raw);
+    if (!/^https?:$/.test(url.protocol)) return null;
+    url.protocol = url.protocol.toLowerCase();
+    url.hostname = url.hostname.toLowerCase();
+    url.hash = '';
+    if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, '');
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+}
+
+const FILELIKE_BARE_URL_SUFFIXES = new Set([
+  'cjs', 'css', 'js', 'jsx', 'md', 'mdx', 'mjs', 'ts', 'tsx', 'txt', 'yaml', 'yml',
+]);
+
+/** Normalize a scheme-less URL only when an explicit profile field declares it as a link. */
+function normalizeProfileUrlClaim(value, kind) {
+  let raw = String(value ?? '').trim().replace(/&amp;/gi, '&');
+  raw = raw.replace(/\s+#.*$/, '').trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  raw = raw.replace(/[),.;:!?]+$/g, '');
+  if (!raw || /^(?:https?:\/\/|www\.|[a-z][a-z0-9+.-]*:)/i.test(raw)) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(`https://${raw}`);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password || parsed.port) return null;
+  const hostname = parsed.hostname.toLowerCase();
+  const labels = hostname.split('.');
+  if (labels.length < 2
+      || labels.some(label => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label))
+      || !labels.some(label => /[a-z]/i.test(label))) {
+    return null;
+  }
+  const suffix = labels.at(-1);
+  if (!/[a-z]/i.test(suffix) || FILELIKE_BARE_URL_SUFFIXES.has(suffix)) return null;
+  if (kind === 'linkedin'
+      && hostname !== 'linkedin.com'
+      && !hostname.endsWith('.linkedin.com')) return null;
+  if (kind === 'github' && hostname !== 'github.com' && hostname !== 'www.github.com') return null;
+
+  return normalizeUrlClaim(`https://${raw}`);
+}
+
+/** Extract scheme-less links only from explicit profile/contact source fields. */
+function sourceProfileUrlClaims(text) {
+  const claims = new Set();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const plain = line.replace(/\*\*/g, '').trim();
+    const match = plain.match(/^(linkedin|github|portfolio(?:_url)?)\s*:\s*(.+?)\s*$/i);
+    if (!match) continue;
+    const kind = match[1].toLowerCase().replace('_url', '');
+    const value = normalizeProfileUrlClaim(match[2], kind);
+    if (value) claims.add(value);
+  }
+  return claims;
+}
+
+/** Extract external links while ignoring CSS/script dependency URLs. */
+export function urlClaims(text) {
+  const clean = String(text ?? '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi, ' ');
+  const claims = new Set();
+  const pattern = /\bhref\s*=\s*["']([^"']+)["']|\b(?:https?:\/\/|www\.)[^\s"'<>`]+/giu;
+  for (const match of clean.matchAll(pattern)) {
+    const value = normalizeUrlClaim(match[1] || match[0]);
+    if (value) claims.add(value);
+  }
+  return claims;
+}
+
 /**
  * @param {string} targetText generated candidate-facing HTML/Markdown/text
  * @param {{ sourcePaths?: string[], configPath?: string, cwd?: string }} options
- * @returns {{ verdict: 'pass'|'warn'|'block', invented: string[], unsupportedFacts: object[], forbidden: string[], warnings: string[] }}
+ * @returns {{ verdict: 'pass'|'warn'|'block', invented: string[], unsupportedFacts: object[], unsupportedUrls: string[], forbidden: string[], warnings: string[] }}
  * @throws when the config is invalid
  */
 export function verifyFacts(targetText, {
@@ -390,6 +475,12 @@ export function verifyFacts(targetText, {
   const unsupportedFacts = factClaims(targetText)
     .filter(({ value }) => !sourceContainsFact(sourceNormalized, value) && !allowedFacts.has(value))
     .filter((claim, index, claims) => claims.findIndex(other => other.kind === claim.kind && other.value === claim.value) === index);
+  const allowedUrls = new Set([
+    ...urlClaims(sourceText),
+    ...sourceProfileUrlClaims(sourceText),
+    ...config.allow_facts.map(normalizeUrlClaim).filter(Boolean),
+  ]);
+  const unsupportedUrls = [...urlClaims(targetText)].filter(url => !allowedUrls.has(url));
   const forbidden = config.forbidden_phrases
       .filter(Boolean)
       .filter(phrase => stripMarkup(targetText).toLowerCase().includes(String(phrase).toLowerCase()));
@@ -397,9 +488,10 @@ export function verifyFacts(targetText, {
       .filter(Boolean)
       .filter(phrase => stripMarkup(targetText).toLowerCase().includes(String(phrase).toLowerCase()));
   return {
-    verdict: invented.length || unsupportedFacts.length || forbidden.length ? 'block' : warnings.length ? 'warn' : 'pass',
+    verdict: invented.length || unsupportedFacts.length || unsupportedUrls.length || forbidden.length ? 'block' : warnings.length ? 'warn' : 'pass',
     invented,
     unsupportedFacts,
+    unsupportedUrls,
     forbidden,
     warnings,
   };
@@ -412,6 +504,7 @@ export function assertFacts(targetText, options = {}) {
     const details = [];
     if (result.invented.length) details.push(`metric-like claims absent from sources: ${result.invented.join(', ')}`);
     if (result.unsupportedFacts.length) details.push(`non-metric facts absent from sources: ${result.unsupportedFacts.map(({ kind, value }) => `${kind}=${value}`).join(', ')}`);
+    if (result.unsupportedUrls.length) details.push(`URLs absent from sources: ${result.unsupportedUrls.join(', ')}`);
     if (result.forbidden.length) details.push(`forbidden phrases found: ${result.forbidden.join(', ')}`);
     throw new Error(`Fact check failed${options.label ? ` for ${options.label}` : ''}: ${details.join('; ')}`);
   }
@@ -450,8 +543,8 @@ function usage() {
   return `Usage: node verify-cv-facts.mjs <generated-document> [--source path] [--config path] [--json]
        node verify-cv-facts.mjs --self-test
 
-Checks generated candidate-facing text for unsupported metrics and explicitly asserted
-non-metric facts (employers, titles, and tools) absent from source files.
+Checks generated candidate-facing text for unsupported metrics, external URLs, and
+explicitly asserted non-metric facts (employers, titles, and tools) absent from source files.
 Default sources: cv.md, article-digest.md
 Default config:  config/cv-facts.json (optional)`;
 }
@@ -509,6 +602,12 @@ function runSelfTest() {
     auditClaims('A proven track record', source, { forbidden_phrases: ['proven track record'] }).forbidden,
     ['proven track record']
   );
+  equal('source-backed URL passes',
+    [...urlClaims('<a href="https://github.com/example/project/">Project</a>')],
+    ['https://github.com/example/project']);
+  equal('CSS dependency URLs are ignored',
+    [...urlClaims('<style>@import url(https://fonts.example/font.css)</style><p>CV</p>')],
+    []);
 
   // Non-software domains. METRIC_NOUNS counted users, engineers and repos but
   // not staff, facilities or sites, so an operations/facilities/healthcare CV
@@ -746,6 +845,10 @@ export function runCli(args = process.argv.slice(2)) {
       console.error('\nNon-metric facts absent from sources:');
       for (const { kind, value } of result.unsupportedFacts) console.error(`  - ${kind}: ${value}`);
     }
+    if (result.unsupportedUrls.length) {
+      console.error('\nURLs absent from sources:');
+      for (const url of result.unsupportedUrls) console.error(`  - ${url}`);
+    }
     if (result.forbidden.length) {
       console.error('\nForbidden phrases found:');
       for (const phrase of result.forbidden) console.error(`  - ${phrase}`);
@@ -754,7 +857,7 @@ export function runCli(args = process.argv.slice(2)) {
     return 1;
   } catch (err) {
     if (parsed.json) {
-      console.log(JSON.stringify({ verdict: 'block', invented: [], unsupportedFacts: [], forbidden: [], warnings: [], errors: [err.message] }));
+      console.log(JSON.stringify({ verdict: 'block', invented: [], unsupportedFacts: [], unsupportedUrls: [], forbidden: [], warnings: [], errors: [err.message] }));
       return 1;
     }
     console.error(`ERROR: ${err.message}`);

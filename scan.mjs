@@ -53,6 +53,7 @@ import { normalizeCompany } from './tracker-utils.mjs';
 import { normalizeCompanyName } from './invite-match.mjs';
 import { withPipelineLock } from './pipeline-lock.mjs';
 import { compileKeyword, compilePositiveKeyword, buildTitleFilter } from './title-keywords.mjs';
+import { resolveFilterPolicy, validateFilterProfiles } from './scan-filter-policy.mjs';
 import { flagValue, hasFlag, validateFlags } from './lib/cli-flags.mjs';
 import { withPortalHealthLock } from './portal-health-lock.mjs';
 import { localToday } from './lib/local-today.mjs';
@@ -106,6 +107,19 @@ const CONCURRENCY = 10;
 // re-exports it, so existing importers — scan-ats-full.mjs and test-all.mjs's
 // sections 11b and 44 among them — keep resolving it from here.
 export { compileKeyword, compilePositiveKeyword, buildTitleFilter };
+
+/**
+ * Combine title and separately supplied seniority for screening only. Keeping
+ * this derived string separate ensures display, storage and dedup continue to
+ * use the provider's original title.
+ *
+ * @param {{title: string, seniority?: string}} job
+ * @returns {string}
+ */
+export function buildScreeningTitle(job) {
+  const screeningTitle = [job.title, job.seniority].filter(Boolean).join(' ');
+  return screeningTitle;
+}
 
 // Compiled-matcher cache for matchedTitleKeywords(), keyed by the
 // `title_filter.positive` array reference. The scan loop calls this once per
@@ -2394,9 +2408,48 @@ async function main() {
     process.exit(1);
   }
   const config = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  const profileIssues = validateFilterProfiles(config);
+  if (profileIssues.errors.length > 0) {
+    console.error(`Error: invalid filter profile configuration in ${PORTALS_PATH}:`);
+    for (const issue of profileIssues.errors) {
+      console.error(`  - ${issue.path}: ${issue.message}`);
+    }
+    process.exit(1);
+  }
   const companies = Array.isArray(config.tracked_companies) ? config.tracked_companies : [];
   const boards = Array.isArray(config.job_boards) ? config.job_boards : [];
-  const titleFilter = buildTitleFilter(config.title_filter);
+  // Compile the historical global policy once. Sources without a profile keep
+  // these exact config objects and predicates. Each referenced profile is
+  // compiled lazily once below, after --company selection.
+  const globalFilterPolicy = {
+    profileName: null,
+    titleFilterConfig: config.title_filter,
+    contentFilterConfig: config.content_filter,
+    titleFilter: buildTitleFilter(config.title_filter),
+    contentFilter: buildContentFilter(config.content_filter),
+  };
+  const compiledProfilePolicies = new Map();
+
+  function filterPolicyFor(entry) {
+    if (entry.filter_profile === undefined) return globalFilterPolicy;
+    if (compiledProfilePolicies.has(entry.filter_profile)) {
+      return compiledProfilePolicies.get(entry.filter_profile);
+    }
+    const raw = resolveFilterPolicy(config, entry);
+    const policy = {
+      profileName: raw.profileName,
+      titleFilterConfig: raw.titleFilter,
+      contentFilterConfig: raw.contentFilter,
+      titleFilter: raw.titleFilter === config.title_filter
+        ? globalFilterPolicy.titleFilter
+        : buildTitleFilter(raw.titleFilter),
+      contentFilter: raw.contentFilter === config.content_filter
+        ? globalFilterPolicy.contentFilter
+        : buildContentFilter(raw.contentFilter),
+    };
+    compiledProfilePolicies.set(entry.filter_profile, policy);
+    return policy;
+  }
 
   // Seniority tier classifier integration
   let classifyTier = null;
@@ -2417,7 +2470,6 @@ async function main() {
   const earlyStopSinceMs = resolveEarlyStopMs(effectiveAfter, config.max_posting_age_days);
   const salaryFilter = buildSalaryFilter(config.salary_filter);
   const trustValidator = buildTrustValidator(config.trust_filter);
-  const contentFilter = buildContentFilter(config.content_filter);
   const candidateCountry = loadCandidateCountry();
   const countryEligibilityFilter = buildCountryEligibilityFilter(config.country_eligibility_filter, candidateCountry);
   const visaFilter = buildVisaFilter(config.visa_filter);
@@ -2464,7 +2516,12 @@ async function main() {
         continue;
       }
 
-      targets.push({ ...entry, _provider: resolved.provider, _isBoard: isBoard });
+      targets.push({
+        ...entry,
+        _provider: resolved.provider,
+        _isBoard: isBoard,
+        _filterPolicy: filterPolicyFor(entry),
+      });
       if (isBoard) boardCount++;
     }
   }
@@ -2505,6 +2562,7 @@ async function main() {
   const cooldownOffers = [];
   let totalFound = 0;
   let totalFilteredTitle = 0;
+  let totalListingPrefilteredTitle = 0;
   let totalFilteredTier = 0;
   let totalFilteredLocation = 0;
   let totalFilteredPostingAge = 0;
@@ -2562,7 +2620,8 @@ async function main() {
     // postings on later pages go unfetched. Documented in modes/scan.md; the
     // fix belongs in workday.mjs, where closing it costs the optimisation on
     // every tenant that mixes.
-    const ctx = { ...makeHttpCtx(), sinceMs: earlyStopSinceMs, includeUndated: true };
+    const ctx = { ...makeHttpCtx(), sinceMs: earlyStopSinceMs, includeUndated: true,
+      prefilterStats: { titleSkipped: 0 } };
     let sourceName = provider.id === 'local-parser' ? 'local-parser' : `${provider.id}-api`;
     try {
       let jobs;
@@ -2583,6 +2642,10 @@ async function main() {
       if (!Array.isArray(jobs)) {
         throw new Error(`${provider.id}: fetch() did not return an array`);
       }
+      // Provider-side title pruning is separate from scanner title_filter counts:
+      // pruned listings were never fetched as full Job objects, so must not
+      // inflate Total jobs found or Filtered by title on fetched jobs.
+      totalListingPrefilteredTitle += ctx.prefilterStats.titleSkipped;
       totalFound += jobs.length;
       if (!company._isBoard && jobs.length === 0) {
         emptyTargets.push(company.name);
@@ -2615,11 +2678,12 @@ async function main() {
           }
         }
 
-        if (!titleFilter(job.title)) {
+        const screeningTitle = buildScreeningTitle(job);
+        if (!company._filterPolicy.titleFilter(screeningTitle)) {
           totalFilteredTitle++;
           continue;
         }
-        if (classifyTier && skipTiers.includes(classifyTier(job.title))) {
+        if (classifyTier && skipTiers.includes(classifyTier(screeningTitle))) {
           totalFilteredTier++;
           continue;
         }
@@ -2641,7 +2705,10 @@ async function main() {
           totalFilteredSalary++;
           continue;
         }
-        if (!contentFilter(job.description, matchedTitleKeywords(job.title, config.title_filter))) {
+        if (!company._filterPolicy.contentFilter(
+          job.description,
+          matchedTitleKeywords(job.title, company._filterPolicy.titleFilterConfig),
+        )) {
           totalFilteredContent++;
           continue;
         }
@@ -2786,7 +2853,14 @@ async function main() {
   console.log(`Companies scanned:     ${summaryCompanies}`);
   if (summaryBoards > 0) console.log(`Job boards scanned:    ${summaryBoards}`);
   console.log(`Total jobs found:      ${totalFound}`);
-  if (config.title_filter || totalFilteredTitle > 0) {
+  if (totalListingPrefilteredTitle > 0) {
+    console.log(`Listing titles skipped: ${totalListingPrefilteredTitle} (before JD fetch)`);
+  }
+  const hasEffectiveTitleFilter = Boolean(config.title_filter)
+    || targets.some(target => target._filterPolicy.titleFilterConfig !== undefined);
+  const hasEffectiveContentFilter = Boolean(config.content_filter)
+    || targets.some(target => target._filterPolicy.contentFilterConfig !== undefined);
+  if (hasEffectiveTitleFilter || totalFilteredTitle > 0) {
     console.log(`Filtered by title:     ${totalFilteredTitle} removed`);
   }
   if (skipTiers.length > 0) {
@@ -2806,7 +2880,7 @@ async function main() {
   if (config.salary_filter || totalFilteredSalary > 0) {
     console.log(`Filtered by salary:    ${totalFilteredSalary} removed`);
   }
-  if (config.content_filter || totalFilteredContent > 0) {
+  if (hasEffectiveContentFilter || totalFilteredContent > 0) {
     console.log(`Filtered by content:   ${totalFilteredContent} removed`);
   }
   if (config.country_eligibility_filter || totalFilteredCountryEligibility > 0) {

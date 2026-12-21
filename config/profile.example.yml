@@ -90,6 +90,46 @@ location:
   # For remote roles outside your country:
   # onsite_availability: "1 week/month in any city"
 
+# Optional deterministic policy for LinkedIn discovery and Ollama triage.
+# Each clone can set its own values. Omitted keys retain the current defaults
+# (junior/trainee, onsite in Córdoba Capital, ARS 500k / USD 450 monthly floor).
+# These filters only affect this Ollama triage path; the full evaluation modes
+# have their own targeting rules in this profile and modes/_profile.md.
+# triage:
+#   blocked_title_terms: ["senior", "sr", "staff", "lead", "principal", "ssr", "semi senior"]
+#   # [] accepts any title level. "semi senior" is treated as ssr, separately
+#   # from "senior", so you can allow SSr while blocking Senior.
+#   experience:
+#     soft_required_years: 2  # penalty and cap below PASS from this minimum
+#     soft_preferred_years: 2 # penalty if preferred, not required
+#     hard_required_years: 3  # reject before model call during LinkedIn discovery
+#     # Set any threshold to null to disable that particular experience rule.
+#   onsite_cities: ["Córdoba"] # remote always passes; [] rejects known onsite cities
+#   # Opt in when destinations/rosters/travel terms must be reviewed per offer.
+#   # Disables automatic city rejection, keeps location neutral (3), and caps
+#   # otherwise suitable offers at MARGINAL with review_required: true.
+#   # Applies even to local/remote/unknown listings; does not approve any location
+#   # or infer that travel, accommodation, work authorization or salary is suitable.
+#   # Omit or set false to preserve the normal city policy.
+#   location_review_required: true
+#   compensation_monthly:
+#     ARS: { hard_floor: 500000, acceptable: 600000, preferred: 900000 }
+#     USD: { hard_floor: 450, acceptable: 500, preferred: 800 }
+#   # Salary values are monthly. A known offer ceiling below hard_floor is rejected.
+#   # Unknown salary/currency remains neutral.
+#   # Optional stricter policy. When present, replaces compensation_monthly.
+#   # Configure YOUR confirmed floors; these are only synthetic examples.
+#   # Compares only explicit fixed NET MONTHLY salary for the stated schedule.
+#   # No gross/net conversion, currency inference, hourly/monthly conversion,
+#   # commission inclusion, or extrapolation from working hours is performed.
+#   # Missing/ambiguous facts stay neutral and cap automatic PASS at MARGINAL
+#   # for review; the other matching/disqualification rules still apply.
+#   # A confirmed minimum meeting the floor scores 4, not a preferred-target 5.
+#   compensation_requirements:
+#     monthly_fixed_net_floors:
+#       ARS: { part_time: 600000, full_time: 1400000 }
+#       # USD: { full_time: 1200 } # omit unconfirmed currencies/schedules
+
 language:
   # Human-facing output language for reports, tracker notes, PDFs, cover
   # letters, outreach, and form answers. Use an ISO language code such as
@@ -115,6 +155,32 @@ language:
 #   premium  -- most capable model, adaptive extended thinking. Best for high-stakes offers.
 # See the tier -> model mapping table in modes/_shared.md.
 spend_tier: standard
+
+# Optional provider settings for `evaluate-pipeline.mjs --structured`.
+# Omit this block to preserve the previous auto-selected, single-call behavior.
+# A singular `provider` also remains one call with no retry or fallback.
+# Ordered chains/retries are opt-in and require BOTH explicit bounds.
+# Global values apply to both tasks; task values override only that task.
+# `--cli` always selects one exclusive provider, even when a chain is configured.
+# Supported providers in this release: codex, gemini.
+# structured:
+#   providers:
+#     - name: codex
+#       model: your-codex-model
+#       timeout_minutes: 20
+#     - name: gemini
+#       model: your-gemini-model
+#       timeout_minutes: 15
+#   max_attempts: 3
+#   total_timeout_minutes: 45
+#   tasks:
+#     evaluation:
+#       providers: [codex, gemini]
+#       max_attempts: 3
+#       total_timeout_minutes: 45
+#     cv:
+#       provider: codex
+#       timeout_minutes: 30
 
 # (Optional) Visual theming for the generated CV and cover-letter PDFs (#1837).
 # Each token is injected as a CSS custom property that overrides the template

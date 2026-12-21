@@ -34,6 +34,40 @@ Copy from `templates/portals.example.yml` and customize:
 3. **search_queries**: WebSearch queries for job boards (Ashby, Greenhouse, Lever)
 4. **tracked_companies**: Companies to check directly
 
+### Reusable scan filter profiles
+
+`scan.mjs` can apply a named title/content policy to one or more
+`tracked_companies` or `job_boards` entries while keeping the contextual gates
+global:
+
+```yaml
+filter_profiles:
+  internships:
+    title_filter:
+      positive: [software, developer, engineer, soporte, IT]
+      negative: []
+
+job_boards:
+  - name: "University internships"
+    provider: example-provider
+    filter_profile: internships
+```
+
+A profile may contain only `title_filter` and `content_filter`. Resolution is
+per complete block: a supplied profile block replaces the global block; an
+omitted block inherits the global block; absent in both means the scanner's
+default. There is no field-level merge—omitting `negative` from a supplied
+profile block means an empty negative list, not the global list. Profile names
+are exact and case-sensitive, and `content_filter.by_title_keyword` uses the
+effective title keywords for that source.
+
+Location, age/date, salary, eligibility, visa, trust, tiers, blacklist,
+cooldown, deduplication and liveness remain global. Unknown profile keys and
+missing references are configuration errors detected before fetching. Sources
+without `filter_profile` behave exactly as before. This feature is scoped to
+`scan.mjs`; the full-ATS and Interamt scanners continue using their existing
+global configuration.
+
 ## CV Template (templates/cv-template.html)
 
 The HTML template uses these design tokens:

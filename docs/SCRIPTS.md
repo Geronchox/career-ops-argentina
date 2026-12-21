@@ -479,6 +479,52 @@ node rejection-latency.mjs --self-test
 
 ---
 
+## triage-results
+
+Lists saved first-pass triage results for manual review. Reads the structured
+headers of `jds/*.md` in the installation containing the script, even when
+invoked from another working directory. Includes **PASS and MARGINAL** by
+default, with company, role, location, score, reason, capture date and the original
+posting link. The external JD body cannot supply or override these header fields.
+
+```bash
+node triage-results.mjs
+pnpm run triage:results
+node triage-results.mjs --verdict MARGINAL --limit 10
+node triage-results.mjs --json
+node triage-results.mjs --markdown > documents/triage-results.md
+```
+
+The command only reads existing captures: no Gmail access, network request,
+Ollama call, rescoring, pipeline update, evaluation or CV generation. Output goes
+to stdout; shell redirection in the last example explicitly saves a shareable
+Markdown list. Diagnostics go to stderr, keeping JSON stdout valid. There are no
+new dependencies or credentials.
+
+For repeated captures of the same posting, the most recent `Captured at` wins,
+using the canonical posting-URL comparison from `url-key.mjs`. Functional query
+parameters remain distinct. Selection happens **before** verdict filtering and
+limiting, so an older PASS cannot override a newer MARGINAL. Results are ordered
+by descending score, then capture date. These are historical saved results:
+neither their scores nor their links are proof the posting is still open. A later
+failed discovery does not remove older captures, and this reader cannot infer
+that a previously saved posting was subsequently rejected or closed.
+
+`ollama-triage.mjs --jd-url <url>` only prints a trial result; it does not save a
+capture. `linkedin-discover.mjs --triage` saves PASS/MARGINAL captures and queues
+only PASS. Its targeted `--triage-url <url>` also enables triage **and writes
+captures / eligible PASS pipeline entries**; it is not a dry run. Neither command
+starts full evaluation or CV generation by itself. `--triage-limit N` limits model
+evaluations, not extraction of the alert URLs.
+
+Unrelated Markdown files are ignored. Invalid triage headers and unreadable
+captures are skipped with diagnostics; symlinks are not followed. A missing
+`jds/` directory or no matching results exits successfully with an empty list;
+invalid CLI options or an unreadable/non-directory `jds` exits non-zero. Consult
+the warnings before treating an empty or partial result as complete.
+
+---
+
 ## update:check
 
 Checks whether a newer version of career-ops is available upstream. Outputs JSON to stdout:
@@ -818,6 +864,114 @@ within a 90-day window — a strong ghost-job / re-listing signal.
 npm run reposts                 # JSON
 node detect-reposts.mjs --summary
 ```
+
+---
+
+## evaluate-pipeline -- structured providers
+
+`evaluate-pipeline.mjs --structured` runs the existing two structured phases
+through the common Codex/Gemini provider contract. Existing configuration is
+backward compatible: no `structured` block, or a singular `provider`, keeps the
+previous provider selection and exactly one call per phase. Ordered chains and
+retries are opt-in and require explicit attempt and total-time bounds:
+
+```yaml
+structured:
+  providers:
+    - name: codex
+      model: your-codex-model
+      timeout_minutes: 20
+    - name: gemini
+      model: your-gemini-model
+      timeout_minutes: 15
+  max_attempts: 3
+  total_timeout_minutes: 45
+  tasks:
+    evaluation:
+      providers: [codex, gemini]
+      max_attempts: 3
+      total_timeout_minutes: 45
+    cv:
+      provider: codex
+      timeout_minutes: 30
+```
+
+Each task inherits missing values from the global block. Resolution order is:
+explicit CLI flags, task override, global configuration, legacy
+`CAREER_OPS_EVAL_*` compatibility values, then the existing provider defaults.
+An explicit `--cli` always fixes the same, exclusive provider for both tasks;
+it never inherits a configured fallback. Without it, task blocks may select
+different ordered chains. Omitting `model` uses the provider's default model.
+The legacy timeout remains 15 minutes for Gemini and 30 minutes for other CLIs.
+`--max-attempts` and `--total-timeout-minutes` must be supplied together.
+
+```bash
+node evaluate-pipeline.mjs --structured --cli gemini --entry <reference>
+node evaluate-pipeline.mjs --structured --cli codex --entry <reference>
+node evaluate-pipeline.mjs --structured --cli codex --model gpt-5.6-sol --timeout-minutes 20 --entry <reference>
+node evaluate-pipeline.mjs --structured --max-attempts 3 --total-timeout-minutes 45 --entry <reference>
+node evaluate-pipeline.mjs --structured --resume --entry <reference>
+node evaluate-pipeline.mjs --structured --dry-run --entry <reference>
+```
+
+`--dry-run` resolves and prints each phase's chain and limits. It does not probe
+either CLI, invoke a model, create a checkpoint, reserve a number, or write.
+If no provider is configured, it reports that live execution will auto-detect
+one provider and preserve the previous single-call behavior.
+
+The bounded failure policy is fixed: timeout/network/provider failures and an
+invalid transport response may retry the same provider once, then fall through;
+quota/rate-limit, authentication, executable, and capability failures fall
+through without a same-provider retry. An unknown process failure, a canonical
+`status: failed`, local validation, the CV fact gate, rendering, and publication
+are terminal and never trigger another model call. Attempt and total-time
+limits are hard upper bounds; no model call is made merely to test availability.
+
+Private checkpoints live under `data/.structured-runs/`. They store only
+validated responses, routing, consumed budgets, immutable-input hashes, and
+publication state—never prompts, credentials, raw diagnostics, or sensitive
+errors. Once a phase starts, its routing and limits are frozen. A routing change
+is accepted only for a phase that has not started; a completed phase ignores
+later routing changes and is reused. An interrupted in-flight attempt consumes
+its slot and its full assigned timeout, so restart cannot enlarge the budget.
+
+Report/CV files are built in private staging. Publication is hash-checked and
+idempotent; tracker, PDF manifest, and pipeline hold their canonical locks for
+the entire read-modify-write. A dead-PID run lock can be recovered with guarded
+lock identity checks, while a live lock is never removed and an ownerless run
+lock is not reclaimed from age alone. `--resume` keeps the original report
+number, does not repeat a completed evaluation, and can finish safely after a
+cut during materialization or after Pending was already closed.
+
+The Gemini adapter preserves the previous headless invocation (`gemini -p`,
+plus `--model` when supplied). The Codex adapter uses the installed `codex exec`
+and existing ChatGPT login; it never reads or changes credentials and removes
+inherited OpenAI/Azure API-routing variables only from the child process. Before
+each phase it verifies that every required per-invocation feature control is
+effectively disabled, requires every configured MCP server to be explicitly
+disabled, and checks `codex login status` under `model_provider="openai"` plus
+`forced_login_method="chatgpt"`. It requests disabled hooks, plugins, apps,
+skill dependency installation, shell/unified execution, browser, computer-use,
+and multi-agent controls; web search is disabled, the sandbox is read-only, and
+the session is ephemeral. Codex 0.154.0 is a version-pinned exception for the
+`unified_exec` status bit: a captured model request with `shell_tool=false` and
+`unified_exec=true` contains no shell, `exec_command`, or `write_stdin` tool.
+The adapter therefore accepts that exact combination only on 0.154.0 while
+continuing to pass `--disable unified_exec`. An enabled `shell_tool`, an unknown
+or later version with enabled `unified_exec`, or any other requested control
+remaining enabled fails closed before MCP/authentication or model execution.
+
+Codex receives a transport JSON Schema because the canonical completed/failed
+payloads have different exact root keys. The transport keeps one required root
+shape, uses nulls for the inactive branch, and omits length/range/cardinality
+keywords that are enforced locally instead. Local normalization removes only
+the inactive branch; the existing evaluation/CV parsers and deterministic fact
+validators remain authoritative before any artifact is materialized. A real
+Codex structured-output smoke test is intentionally separate because simulated
+tests do not prove backend/model schema acceptance.
+
+The legacy path without `--structured` is unchanged and still supports the
+dispatcher CLI list documented in `evaluate-pipeline.mjs --help`.
 
 ---
 

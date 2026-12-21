@@ -9,6 +9,7 @@ import { decodeEntities } from './_html-entities.mjs';
 //
 // The RMK backend exposes a public, no-auth job-list fragment endpoint:
 //   GET {origin}/tile-search-results/?startrow={N}
+// Category pages at /go/{name}/{id}/ use /tile-search-results/category/{id}.
 // It returns an HTML fragment (not JSON) of <li class="job-tile job-id-{id}">
 // blocks, each carrying data-url (job path), the title link, and — when the
 // tenant configures it — a rendered city field. We parse those out; the scanner
@@ -78,6 +79,8 @@ export function resolveConfig(entry) {
     return null;
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const category = u.pathname.match(/^(.*)\/go\/[^/]+\/(\d+)\/?$/i);
+  const categoryId = category?.[2];
   // Preserve a brand/tenant path prefix when the configured URL carries one —
   // some holding companies run several acquired brands off one shared RMK
   // instance, disambiguated by a path segment instead of a separate domain
@@ -89,14 +92,15 @@ export function resolveConfig(entry) {
   // slash, so all of those collapse to the same brand-scoped base instead of
   // doubling the endpoint segment onto itself. Single-domain tenants (the
   // common case) have an empty pathname, so base === origin unchanged.
-  const path = u.pathname
-    .replace(/\/(?:search|tile-search-results|services\/recruiting\/v1\/jobs)\/?$/i, '')
+  const path = (category?.[1] ?? u.pathname
+    .replace(/\/(?:search|tile-search-results|services\/recruiting\/v1\/jobs)\/?$/i, ''))
     .replace(/\/+$/, '');
   const base = u.origin + path;
   return {
     origin: u.origin,
     base,
-    tileApi: `${base}/tile-search-results/`,
+    categoryId,
+    tileApi: categoryId ? `${base}/tile-search-results/category/${categoryId}` : `${base}/tile-search-results/`,
     // jobBase stays origin-only: RMK tile data-url paths for a brand-scoped
     // tenant already carry the brand segment (confirmed against Nemetschek's
     // /Bluebeam/tile-search-results/ output), so prefixing base here would
@@ -152,16 +156,19 @@ export function cityFromSlug(dataUrl, title) {
     .join(' ');
 }
 
-// Parse one page fragment into raw {id, title, url, city} records.
+// Parse one page fragment into {id, title, url, location} records and count
+// every tile so the next offset also accounts for invalid postings.
 // Each posting renders three responsive copies (desktop/tablet/mobile) inside
 // one <li>; a single <li> per id means the top-level dedup already collapses
 // them, and within a block the first match of each field wins.
 /** @param {string} htmlText @param {string} jobBase */
-export function parseTiles(htmlText, jobBase) {
-  const out = [];
+function parseRmkPage(htmlText, jobBase) {
+  const tiles = [];
+  let tileCount = 0;
   const tileRe = /<li class="job-tile job-id-(\d+)\b[\s\S]*?<\/li>/g;
   let t;
   while ((t = tileRe.exec(htmlText)) !== null) {
+    tileCount++;
     const id = t[1];
     const block = t[0];
     const urlM = block.match(/data-url="([^"]+)"/);
@@ -174,15 +181,19 @@ export function parseTiles(htmlText, jobBase) {
     // both URL building and slug parsing, so the "amp" of &amp; can't leak into
     // the recovered city.
     const path = decodeEntities(urlM[1]);
-    // Anchor on id="…-section-city-value"> — the value div. The sibling label
-    // span references the same id via aria-describedby, so a looser match would
-    // swallow the "City" label text too.
-    const cityM = block.match(/id="[^"]*-section-city-value">([\s\S]*?)<\/div>/);
-    const city = cityM ? clean(cityM[1]) : cityFromSlug(path, title);
+    // Match the value div rather than the sibling label's aria-describedby.
+    const locationMatch = block.match(/id="[^"]*-section-city-value">([\s\S]*?)<\/div>/)
+      ?? block.match(/id="[^"]*-section-location-value">([\s\S]*?)<\/div>/);
+    const location = locationMatch ? clean(locationMatch[1]) : cityFromSlug(path, title);
     const url = /^https?:\/\//i.test(path) ? path : jobBase + (path.startsWith('/') ? path : '/' + path);
-    out.push({ id, title, url, location: city });
+    tiles.push({ id, title, url, location });
   }
-  return out;
+  return { tiles, tileCount };
+}
+
+/** @param {string} htmlText @param {string} jobBase */
+export function parseTiles(htmlText, jobBase) {
+  return parseRmkPage(htmlText, jobBase).tiles;
 }
 
 // ── CSB helpers ──────────────────────────────────────────────────────────────
@@ -378,7 +389,7 @@ async function fetchRmk(entry, cfg, ctx) {
       redirect: 'error',
       headers: { accept: 'text/html' },
     });
-    const tiles = parseTiles(htmlText, cfg.jobBase);
+    const { tiles, tileCount } = parseRmkPage(htmlText, cfg.jobBase);
     if (tiles.length === 0) break;
 
     let fresh = 0;
@@ -396,7 +407,7 @@ async function fetchRmk(entry, cfg, ctx) {
     // No new ids this page → server ignored the offset (or we've looped). Stop.
     if (fresh === 0) break;
     if (jobs.length >= MAX_JOBS) break;
-    startrow += tiles.length;
+    startrow += tileCount;
   }
   // The cap is checked between pages, so the last page can overshoot it.
   return jobs.slice(0, MAX_JOBS);
@@ -420,11 +431,12 @@ export default {
     // tile scraper; only when it comes back empty — the CSB empty-shell
     // signature — do we auto-fall back to the JSON API, so an unflagged CSB
     // tenant still works and a genuinely-empty RMK board costs one extra probe.
-    if (String(entry.sfVariant || '').toLowerCase() === 'csb') {
+    if (!cfg.categoryId && String(entry.sfVariant || '').toLowerCase() === 'csb') {
       return fetchCsb(entry, cfg, ctx);
     }
     const rmkJobs = await fetchRmk(entry, cfg, ctx);
-    if (rmkJobs.length > 0) return rmkJobs;
+    // A category can be empty while the tenant still has postings elsewhere.
+    if (cfg.categoryId || rmkJobs.length > 0) return rmkJobs;
     // RMK answered (healthy, possibly legitimately empty) — the CSB call here
     // is only a probe for the empty-shell signature, so it must not turn a
     // failing/absent CSB endpoint into a dead-board throw.

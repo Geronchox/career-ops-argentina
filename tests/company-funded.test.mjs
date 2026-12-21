@@ -327,6 +327,9 @@ try {
 
   const originalFetch = globalThis.fetch;
   const seenFetchOptions = [];
+  // This test exercises redirects, not recency. Keep its mocked article inside
+  // the discovery window; fixed-date window boundaries are tested above.
+  const redirectFixtureDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toUTCString();
   globalThis.fetch = async (url, options) => {
     seenFetchOptions.push({ url, options });
     if (seenFetchOptions.length === 1) {
@@ -341,7 +344,7 @@ try {
         <item>
           <title>Acme raises $25M Series A</title>
           <link>https://techcrunch.com/acme</link>
-          <pubDate>Wed, 15 Jul 2026 12:00:00 +0000</pubDate>
+          <pubDate>${redirectFixtureDate}</pubDate>
           <description>Acme raises funding.</description>
         </item>
       </channel></rss>`, {

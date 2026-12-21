@@ -18,9 +18,10 @@
  * long JD would otherwise be truncated at the tail, at the cost of more tokens.
  *
  * Modes:
- *   jd (default) — one posting page → { url, title, text }. `text` is the main
- *                  visible text, whitespace-collapsed and length-capped. For the
- *                  pipeline / oferta / auto-pipeline JD-extraction step.
+ *   jd (default) — one posting page → { url, title, text, metadata? }. `text`
+ *                  is the main visible text, whitespace-collapsed and
+ *                  length-capped. LinkedIn results also include application
+ *                  status and workplace type from explicit UI or structured\n *                  JobPosting data when available.
  *   listing      — a careers/board page → { url, jobs: [{ title, url }] }. Visible
  *                  anchors that look like individual postings, deduped. For scan
  *                  Level 1 (reading a company's open roles).
@@ -37,6 +38,9 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import * as yaml from 'js-yaml';
 import { LIVENESS_CONTEXT_OPTIONS, rejectPrivateOrInvalid } from './liveness-browser.mjs';
 import { flagValue, hasFlag, validateFlags } from './lib/cli-flags.mjs';
+import {
+  extractLinkedInJobMetadata,
+} from './lib/linkedin-job-metadata.mjs';
 
 const CAREER_OPS = dirname(fileURLToPath(import.meta.url));
 
@@ -81,15 +85,31 @@ export function compactText(s, cap = JD_TEXT_CAP) {
 
 /**
  * Shape a JD-mode result from the raw DOM read. Pure — exported for tests.
- * @param {{ title?: string, text?: string }} raw
+ * @param {{ title?: string, text?: string, headerText?: string, labels?: string[], jobPosting?: object|null, hasApplyControl?: boolean, hasJobContent?: boolean }} raw
  * @param {string} finalUrl
  */
 export function normalizeJd(raw, finalUrl, textCap = JD_TEXT_CAP) {
-  return {
+  const result = {
     url: finalUrl,
     title: compactText(raw?.title || '', 300),
     text: compactText(raw?.text || '', textCap),
   };
+
+  let hostname = '';
+
+  try {
+    hostname = new URL(finalUrl).hostname.toLowerCase();
+  } catch {
+    // finalUrl was already validated by the caller. Keep the
+    // generic shape if normalizeJd is used directly in a test.
+  }
+
+  if (hostname.includes('linkedin.com')) {
+    result.metadata =
+      extractLinkedInJobMetadata(raw);
+  }
+
+  return result;
 }
 
 /**
@@ -199,30 +219,324 @@ export function parseArgs(argv) {
 // anchors. Runs in the browser context; returns plain data only.
 async function readDom(page) {
   return page.evaluate(() => {
-    const title = (document.querySelector('h1')?.innerText || document.title || '').trim();
+    const heading = document.querySelector('h1');
+    const title = (
+      heading?.innerText ||
+      document.title ||
+      ''
+    ).trim();
+
+    const isVisible = (element) => {
+      const style = window.getComputedStyle(element);
+
+      return (
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        element.getClientRects().length > 0
+      );
+    };
+
+    // LinkedIn's guest DOM often omits the visual workplace/status badges that
+    // an authenticated browser shows. schema.org JobPosting survives that
+    // difference and gives us a deterministic source for remote work and
+    // expiration without asking the model to infer either.
+    const findJobPosting = (value) => {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const found = findJobPosting(item);
+          if (found) return found;
+        }
+
+        return null;
+      }
+
+      if (!value || typeof value !== 'object') {
+        return null;
+      }
+
+      const types = Array.isArray(value['@type'])
+        ? value['@type']
+        : [value['@type']];
+
+      if (types.some(type =>
+        String(type ?? '').toLowerCase() === 'jobposting'
+      )) {
+        return value;
+      }
+
+      for (const child of Object.values(value)) {
+        const found = findJobPosting(child);
+        if (found) return found;
+      }
+
+      return null;
+    };
+
+    let jobPosting = null;
+
+    for (const script of document.querySelectorAll(
+      'script[type="application/ld+json"]'
+    )) {
+      try {
+        const found = findJobPosting(
+          JSON.parse(script.textContent || '')
+        );
+
+        if (found) {
+          jobPosting = {
+            jobLocationType:
+              found.jobLocationType ?? null,
+            validThrough:
+              found.validThrough ?? null,
+          };
+          break;
+        }
+      } catch {
+        // A malformed, unrelated JSON-LD block must not fail extraction.
+      }
+    }
+
+    // Search every interactive control, including hidden responsive copies.
+    // Requiring an actual button/link avoids interpreting prose such as
+    // "applicants should..." as an open application signal.
+    const hasApplyControl = Array.from(
+      document.querySelectorAll(
+        'button, a[href], [role="button"]'
+      )
+    ).some(element => {
+      const label = [
+        element.innerText,
+        element.textContent,
+        element.getAttribute('aria-label'),
+        element.getAttribute('title'),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      return /(^|\b)(apply|solicitar|solicitud sencilla|postularme|aplicar)(\b|$)/.test(label);
+    });
+
+    // Capture the compact card around the current job title.
+    // LinkedIn renders status and workplace badges outside the
+    // description text, so relying only on <main>.innerText can
+    // miss them.
+    let headerRoot = heading;
+
+    for (
+      let current = heading?.parentElement;
+      current && current !== document.body;
+      current = current.parentElement
+    ) {
+      const candidateText =
+        (current.innerText || '').trim();
+
+      if (candidateText.length > 2_000) {
+        break;
+      }
+
+      if (candidateText) {
+        headerRoot = current;
+      }
+    }
+
+    const headerText =
+      (headerRoot?.innerText || '').trim();
+
+    const labels = headerRoot
+      ? [
+          ...new Set(
+            Array.from(
+              headerRoot.querySelectorAll(
+                'button, a, span, li, [role="button"]'
+              )
+            )
+              .filter(isVisible)
+              .map(element =>
+                (element.innerText || '').trim()
+              )
+              .filter(label =>
+                label.length > 0 &&
+                label.length <= 100
+              )
+          ),
+        ]
+      : [];
 
     // Main text: prefer <main>/[role=main]/<article>, else body; strip nav chrome.
     const root =
       document.querySelector('main, [role="main"], article') || document.body;
     let text = '';
+
     if (root) {
       const clone = root.cloneNode(true);
-      clone.querySelectorAll('script, style, nav, header, footer, noscript').forEach((el) => el.remove());
+
+      clone
+        .querySelectorAll(
+          'script, style, nav, header, footer, noscript'
+        )
+        .forEach(element => element.remove());
+
       text = clone.innerText || '';
     }
 
-    const anchors = Array.from(document.querySelectorAll('a[href]'))
-      .filter((el) => {
-        if (el.closest('nav, header, footer')) return false;
-        const style = window.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden') return false;
-        return el.getClientRects().length > 0;
-      })
-      .map((el) => ({ href: el.getAttribute('href') || '', label: (el.innerText || '').trim() }));
+    // Confirm that this is a hydrated job detail page before allowing absence
+    // of an Apply control to mean "closed". Prefer known LinkedIn description
+    // containers; the length fallback covers layout variants without matching
+    // a short login wall or generic error page.
+    const descriptionRoot = document.querySelector([
+      '.show-more-less-html__markup',
+      '.description__text',
+      '.jobs-description__content',
+      '.jobs-description-content__text',
+      '[data-test-id*="job-description"]',
+    ].join(', '));
+    const descriptionText =
+      (descriptionRoot?.innerText || '').trim();
+    const hasJobContent = Boolean(
+      heading &&
+      (
+        descriptionText.length >= 200 ||
+        text.trim().length >= 1_000
+      )
+    );
 
-    return { title, text, anchors };
+    const anchors = Array.from(
+      document.querySelectorAll('a[href]')
+    )
+      .filter(element => {
+        if (element.closest('nav, header, footer')) {
+          return false;
+        }
+
+        return isVisible(element);
+      })
+      .map(element => ({
+        href: element.getAttribute('href') || '',
+        label: (element.innerText || '').trim(),
+      }));
+
+    return {
+      title,
+      text,
+      anchors,
+      headerText,
+      labels,
+      jobPosting,
+      hasApplyControl,
+      hasJobContent,
+    };
   });
 }
+
+
+
+function extractorError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+export async function createExtractorBrowser() {
+  let chromium;
+
+  try {
+    ({ chromium } = await import('playwright'));
+  } catch {
+    throw extractorError('playwright not installed', 'no_playwright');
+  }
+
+  return chromium.launch({ headless: true });
+}
+
+export async function createExtractorPage(browser) {
+  const context = await browser.newContext(LIVENESS_CONTEXT_OPTIONS);
+
+  await context.route('**/*', (route) => {
+    if (rejectPrivateOrInvalid(route.request().url())) {
+      return route.abort('blockedbyclient');
+    }
+
+    return route.continue();
+  });
+
+  const page = await context.newPage();
+
+  return {
+    context,
+    page,
+
+    async close() {
+      await context.close();
+    },
+  };
+}
+
+export async function createExtractorSession() {
+  const browser = await createExtractorBrowser();
+
+  try {
+    const pageSession = await createExtractorPage(browser);
+
+    return {
+      browser,
+      context: pageSession.context,
+      page: pageSession.page,
+
+      async close() {
+        await browser.close();
+      },
+    };
+  } catch (err) {
+    await browser.close().catch(() => {});
+    throw err;
+  }
+}
+
+export async function extractWithPage(
+  page,
+  url,
+  { mode, max, maxChars, timeout }
+) {
+  const guard = rejectPrivateOrInvalid(url);
+
+  if (guard) {
+    throw extractorError(guard.reason, guard.code);
+  }
+
+  await page.goto(url, {
+    waitUntil: 'domcontentloaded',
+    timeout,
+  });
+
+  await page.waitForTimeout(HYDRATION_WAIT_MS);
+
+  const finalUrl = page.url();
+  const finalGuard = rejectPrivateOrInvalid(finalUrl);
+
+  if (finalGuard) {
+    throw extractorError(
+      `blocked final URL: ${finalGuard.reason}`,
+      finalGuard.code
+    );
+  }
+
+  const raw = await readDom(page);
+
+  return mode === 'listing'
+    ? normalizeListing(raw.anchors, finalUrl, max)
+    : normalizeJd(raw, finalUrl, maxChars);
+}
+
+
+
+
+
+
 
 async function main() {
   const args = process.argv.slice(2);
@@ -258,49 +572,43 @@ async function main() {
     process.exit(1);
   }
 
-  let chromium;
+
+
+  let session;
+
   try {
-    ({ chromium } = await import('playwright'));
-  } catch {
-    console.error(JSON.stringify({ error: 'playwright not installed', code: 'no_playwright' }));
-    process.exit(1);
-  }
+    session = await createExtractorSession();
 
-  let browser;
-  try {
-    browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext(LIVENESS_CONTEXT_OPTIONS);
-    // Block every request (main navigation, redirect hop, or subresource) to a
-    // private/loopback/link-local or non-http(s) host. Guarding only the initial
-    // URL isn't enough once we return page CONTENT: a server-side redirect could
-    // otherwise steer the browser at internal infrastructure (SSRF).
-    await context.route('**/*', (route) => {
-      if (rejectPrivateOrInvalid(route.request().url())) return route.abort('blockedbyclient');
-      return route.continue();
-    });
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
-    await page.waitForTimeout(HYDRATION_WAIT_MS); // let SPAs hydrate
+    const result = await extractWithPage(
+      session.page,
+      url,
+      {
+        mode,
+        max,
+        maxChars,
+        timeout,
+      }
+    );
 
-    // Belt-and-suspenders: never emit content read from a private final URL.
-    const finalUrl = page.url();
-    const finalGuard = rejectPrivateOrInvalid(finalUrl);
-    if (finalGuard) {
-      console.error(JSON.stringify({ error: `blocked final URL: ${finalGuard.reason}`, code: finalGuard.code }));
-      process.exitCode = 1;
-      return;
-    }
-    const raw = await readDom(page);
-
-    const result = mode === 'listing'
-      ? normalizeListing(raw.anchors, finalUrl, max)
-      : normalizeJd(raw, finalUrl, maxChars);
     process.stdout.write(JSON.stringify(result));
   } catch (err) {
-    console.error(JSON.stringify({ error: `navigation error: ${String(err.message).split('\n')[0]}`, code: 'navigation_error' }));
+    const code = err.code || 'navigation_error';
+
+    const message =
+      code === 'navigation_error'
+        ? `navigation error: ${String(err.message).split('\n')[0]}`
+        : err.message;
+
+    console.error(JSON.stringify({
+      error: message,
+      code,
+    }));
+
     process.exitCode = 1;
   } finally {
-    if (browser) await browser.close().catch(() => {});
+    if (session) {
+      await session.close().catch(() => {});
+    }
   }
 }
 

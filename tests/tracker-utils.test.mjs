@@ -51,6 +51,7 @@ test('tracker paths follow the workspace selected by the tracker', () => {
     delete process.env.CAREER_OPS_TRACKER;
     delete process.env.CAREER_OPS_PDF_INDEX;
     mkdirSync(join(root, 'data'));
+    assert.equal(resolveTrackerPath(root), join(root, 'data', 'applications.md'));
     writeFileSync(join(root, 'data', 'applications.md'), '# tracker\n');
     const tracker = resolveTrackerPath(root);
     const canonicalRoot = realpathSync(root);

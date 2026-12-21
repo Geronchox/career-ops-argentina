@@ -77,6 +77,29 @@ const MIGRATE_VIA = process.argv.includes('--migrate-via');
 const BACKFILL_URLS = process.argv.includes('--backfill-urls');
 const MERGE_HOLD_MS = Number(process.env.CAREER_OPS_MERGE_HOLD_MS) || 0;
 const MERGE_READY_IPC = process.env.CAREER_OPS_MERGE_READY_IPC === '1';
+const ADDITION_ARG_INDEX = process.argv.indexOf('--addition');
+let TARGET_ADDITION = null;
+if (ADDITION_ARG_INDEX >= 0) {
+  const rawTarget = process.argv[ADDITION_ARG_INDEX + 1];
+  if (!rawTarget || rawTarget.startsWith('--')) {
+    console.error('❌ --addition requires one TSV path.');
+    process.exit(1);
+  }
+  const resolvedTarget = resolve(rawTarget);
+  if (dirname(resolvedTarget) !== resolve(ADDITIONS_DIR) || !basename(resolvedTarget).endsWith('.tsv')) {
+    console.error('❌ --addition must name one .tsv directly inside batch/tracker-additions/.');
+    process.exit(1);
+  }
+  TARGET_ADDITION = basename(resolvedTarget);
+}
+
+const FRESH_TRACKER = [
+  '# Applications Tracker',
+  '',
+  '| # | Date | Company | Role | Score | Status | PDF | Report | Notes | URL |',
+  '|---|------|---------|------|-------|--------|-----|--------|-------|-----|',
+  '',
+].join('\n');
 
 const TRACKER_LOCK_DIR = trackerLockDirFor(APPS_FILE);
 
@@ -546,6 +569,7 @@ function buildHeaderRows() {
   labels.push('Role');
   if (COLMAP.location != null) labels.push('Location');
   labels.push('Score', 'Status', 'PDF', 'Report', 'Notes');
+  if (COLMAP.url != null) labels.push('URL');
   return {
     header: `| ${labels.join(' | ')} |`,
     separator: `|${labels.map((l) => '-'.repeat(Math.max(3, l.length + 2))).join('|')}|`,
@@ -729,12 +753,22 @@ function parseTsvContent(content, filename) {
 
 // ---- Main ----
 
-// Read applications.md
+// Read applications.md. A first evaluation may legitimately reach this point
+// before the tracker exists, so initialize the canonical URL-aware schema
+// atomically instead of reporting a successful no-op and losing the addition.
+let appContent;
 if (!existsSync(APPS_FILE)) {
-  console.log('No applications.md found. Nothing to merge into.');
-  process.exit(0);
+  appContent = FRESH_TRACKER;
+  if (DRY_RUN) {
+    console.log(`🔎 Would initialize ${APPS_FILE} with the canonical URL-aware tracker schema.`);
+  } else {
+    mkdirSync(dirname(APPS_FILE), { recursive: true });
+    writeFileAtomic(APPS_FILE, appContent);
+    console.log(`✅ Initialized ${APPS_FILE} with the canonical URL-aware tracker schema.`);
+  }
+} else {
+  appContent = readFileSync(APPS_FILE, 'utf-8');
 }
-const appContent = readFileSync(APPS_FILE, 'utf-8');
 // Test-only synchronization hook: the concurrent merge test waits for the
 // first worker to read the tracker while still holding the lock, then starts a
 // second worker to prove the lock prevents the old lost-update race.
@@ -921,7 +955,9 @@ if (!existsSync(ADDITIONS_DIR)) {
   process.exit(0);
 }
 
-const tsvFiles = readdirSync(ADDITIONS_DIR).filter(f => f.endsWith('.tsv'));
+const tsvFiles = TARGET_ADDITION
+  ? (existsSync(join(ADDITIONS_DIR, TARGET_ADDITION)) ? [TARGET_ADDITION] : [])
+  : readdirSync(ADDITIONS_DIR).filter(f => f.endsWith('.tsv'));
 if (tsvFiles.length === 0) {
   console.log('✅ No pending additions to merge.');
   if (pdfSynced > 0 && !DRY_RUN) writeFileAtomic(APPS_FILE, appLines.join('\n'));

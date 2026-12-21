@@ -51,6 +51,15 @@ export default {
   `detailLimit` calls and skipped entirely while a health probe is running.
 - `postedAt` — optional epoch ms; omit when the source has no usable date.
 
+Full-JD providers (`empleosit`, `hiringroom`) use bounded detail requests as
+part of their explicit source configuration rather than `fetchDetails`.
+HiringRoom emits only complete descriptions during scans; its health probe
+reads listing metadata only. Neither path uses model tokens.
+Plain external HiringRoom `/jobs` portals also support the site's public POST
+pagination form when the page advertises an explicit next control. Requests
+stay on the tenant and retain robots checks, pacing, and page/detail limits.
+URLs with query filters and microsites keep published-link pagination only.
+
 ### Context (`ctx`)
 
 `fetch` receives an HTTP context built by [`_http.mjs`](_http.mjs):

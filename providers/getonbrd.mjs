@@ -3,8 +3,9 @@
 
 // Get on Board provider — board-wide feed for the tech "programming" category
 // (https://www.getonbrd.com/api/v0/categories/programming/jobs). Public,
-// zero-auth JSON:API. `expand[]=company` embeds the company so its name is
-// available at the list level. The broad category feed is fetched (not the
+// zero-auth JSON:API. `expand[]=company` and `expand[]=seniority` embed the
+// company name and seniority label so both are available at the list level.
+// The broad category feed is fetched (not the
 // server-side ?query= search, which requires a query and narrows results) so
 // scan.mjs's title_filter can gate on the configured titles instead. Pages are
 // fetched until one comes back short/empty or the page cap is reached (default
@@ -53,11 +54,13 @@ function resolveMaxPages(entry) {
  *   - location: "Remote" when `attributes.remote` is true, else the joined
  *               `attributes.countries` (an array of country names in the live
  *               API; a plain string is tolerated for older payloads).
+ *   - seniority: `attributes.seniority.data.attributes.name`, trimmed and
+ *                omitted when the relationship is absent or empty.
  *   - postedAt: `attributes.published_at` (epoch SECONDS) → epoch ms (omitted when absent).
  *
  * @param {any} j
  * @param {string} [fallbackCompany]
- * @returns {{ title: string, url: string, company: string, location: string, postedAt?: number } | null}
+ * @returns {{ title: string, url: string, company: string, location: string, seniority?: string, postedAt?: number } | null}
  */
 export function normalizeGetonbrdJob(j, fallbackCompany) {
   if (!j || typeof j !== 'object' || !j.attributes || typeof j.attributes !== 'object') return null;
@@ -97,8 +100,11 @@ export function normalizeGetonbrdJob(j, fallbackCompany) {
     location = attr.countries.trim();
   }
 
-  /** @type {{ title: string, url: string, company: string, location: string, postedAt?: number }} */
+  /** @type {{ title: string, url: string, company: string, location: string, seniority?: string, postedAt?: number }} */
   const job = { title, url, company, location };
+  const seniorityName = attr.seniority?.data?.attributes?.name;
+  const seniority = typeof seniorityName === 'string' ? seniorityName.trim() : '';
+  if (seniority) job.seniority = seniority;
   // `attributes.published_at` is epoch SECONDS → convert to ms (omitted when absent).
   if (Number.isFinite(attr.published_at) && attr.published_at > 0) job.postedAt = attr.published_at * 1000;
   return job;
@@ -115,7 +121,7 @@ export default {
     const out = [];
 
     for (let page = 1; page <= maxPages; page++) {
-      const url = `${FEED_BASE}?per_page=${PER_PAGE}&expand[]=company&page=${page}`;
+      const url = `${FEED_BASE}?per_page=${PER_PAGE}&expand[]=company&expand[]=seniority&page=${page}`;
       // redirect:'error' prevents SSRF via server-side redirects
       const json = await ctx.fetchJson(url, { redirect: 'error' });
       if (!json || !Array.isArray(json.data)) {

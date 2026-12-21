@@ -29,6 +29,42 @@ Read `portals.yml` which contains:
 - `tracked_companies`: Specific companies with `careers_url` for direct navigation
 - `tracked_companies[].parser`: Optional local parser for SSR pages or stable HTML
 - `title_filter`: Keywords (positive/negative/seniority_boost) for filtering job titles
+- `filter_profiles`: Optional named `title_filter`/`content_filter` policies selected per `tracked_companies` or `job_boards` entry with `filter_profile` (`scan.mjs` only)
+
+### Per-source filter profiles (`scan.mjs` only)
+
+Use `filter_profiles` when one source needs a different title or description
+policy without weakening the global scan. A source selects a profile by its
+exact, case-sensitive name:
+
+```yaml
+filter_profiles:
+  internships:
+    title_filter:
+      positive: [software, developer, engineer, soporte, IT]
+      negative: []
+
+job_boards:
+  - name: "University internships"
+    provider: example-provider
+    filter_profile: internships
+```
+
+Only `title_filter` and `content_filter` are allowed inside a profile. Each is
+resolved as a complete block: the profile block, when present, replaces the
+global block; an omitted block inherits the complete global block; if neither
+exists, the scanner builder's existing default applies. Fields inside a block
+are never deep-merged, so an omitted `negative` inside a profile title block is
+an empty list, not the global negative list. `content_filter.by_title_keyword`
+uses that source's effective `title_filter` keywords.
+
+Location, posting age/date, salary, country eligibility, visa, blacklist,
+seniority tiers, cooldown, deduplication, trust enrichment and liveness remain
+global. Inline source overrides are not supported. Invalid profile structures,
+unknown keys (including strong/global filters), and missing references stop the
+scan before any provider request. Sources without `filter_profile` retain the
+historical global behavior unchanged. `scan-ats-full.mjs` and
+`scan-interamt.mjs` do not consume these profiles.
 
 ## Discovery Strategy (4 Levels)
 
@@ -127,6 +163,22 @@ For companies with a public API or structured feed **that are not in `local_pars
 
 **Current Support (variables inside `{}`):**
 - Full provider table: [Supported job boards](../docs/SUPPORTED_JOB_BOARDS.md)
+- **HiringRoom (experimental):** one `tracked_companies` entry per tenant,
+  `provider: hiringroom` and the exact HTTPS `/jobs` or `/portal/jobs` URL.
+  The provider applies the effective title predicate before bounded detail
+  requests, then returns complete JDs for the existing content/location/date
+  filters. Defaults: 10 complete JDs, 3 listing pages; configurable via
+  `max_jobs` (1–50) and `max_pages` (1–10). It follows only actual sequential
+  `?page=N` links; client-only pagination is not implemented. The health probe
+  (`ctx.maxPages: 1`) reads listing metadata without fetching details, so a
+  successful health check does not establish JD extraction. Covered/expired
+  postings and malformed JDs are skipped; HTTP/robots failures stop the source.
+  When `/jobs` redirects to `/portal`, configure `/portal/jobs` explicitly.
+  No login, retry, browser fallback or block bypass. Confirm tenant permission
+  and live compatibility separately; the tests use synthetic offline HTML.
+  Legacy pages expose relative ages such as "Hace 11 meses"; these are not
+  converted into invented exact dates. `postedAt` is populated only from
+  structured dates, so existing date filters may retain undated legacy jobs.
 
 - **Greenhouse**: `https://boards-api.greenhouse.io/v1/boards/{company}/jobs`
 - **Ashby**: `https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true`

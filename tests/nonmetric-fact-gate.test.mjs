@@ -1,5 +1,5 @@
 import { pass, fail } from './helpers.mjs';
-import { factClaims, verifyFacts } from '../verify-cv-facts.mjs';
+import { factClaims, urlClaims, verifyFacts } from '../verify-cv-facts.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -115,6 +115,115 @@ try {
     pass('fact matching does not accept embedded substrings');
   } else {
     fail(`fact matching accepted an embedded substring: ${JSON.stringify(boundary)}`);
+  }
+
+  const urlSource = join(tmp, 'profile-links.md');
+  const verifyUrl = (sourceText, targetUrl) => {
+    writeFileSync(urlSource, sourceText, 'utf-8');
+    return verifyFacts(`<a href="${targetUrl}">Profile</a>`, {
+      sourcePaths: [urlSource], configPath: config,
+    });
+  };
+
+  const bareLinkedin = verifyUrl('**LinkedIn:** linkedin.com/in/usuario', 'https://linkedin.com/in/usuario');
+  if (bareLinkedin.verdict === 'pass' && bareLinkedin.unsupportedUrls.length === 0) {
+    pass('scheme-less LinkedIn profile authorizes its HTTPS rendering');
+  } else {
+    fail(`scheme-less LinkedIn profile was blocked: ${JSON.stringify(bareLinkedin)}`);
+  }
+
+  const inlineCommentLinkedin = verifyUrl(
+    'linkedin: "linkedin.com/in/usuario?trk=profile" # primary profile',
+    'https://linkedin.com/in/usuario?trk=profile',
+  );
+  if (inlineCommentLinkedin.verdict === 'pass' && inlineCommentLinkedin.unsupportedUrls.length === 0) {
+    pass('quoted YAML profile URL with an inline comment authorizes its HTTPS rendering');
+  } else {
+    fail(`quoted YAML profile URL with an inline comment was blocked: ${JSON.stringify(inlineCommentLinkedin)}`);
+  }
+
+  const identicalQuery = verifyUrl(
+    'LinkedIn: linkedin.com/in/usuario?trk=profile',
+    'https://linkedin.com/in/usuario?trk=profile',
+  );
+  if (identicalQuery.verdict === 'pass' && identicalQuery.unsupportedUrls.length === 0) {
+    pass('an identical query is preserved when a scheme-less URL becomes HTTPS');
+  } else {
+    fail(`identical source and target queries did not match: ${JSON.stringify(identicalQuery)}`);
+  }
+
+  const wwwLinkedin = verifyUrl('linkedin: "www.linkedin.com/in/usuario"', 'https://www.linkedin.com/in/usuario');
+  if (wwwLinkedin.verdict === 'pass' && wwwLinkedin.unsupportedUrls.length === 0) {
+    pass('www LinkedIn profile authorizes its HTTPS rendering');
+  } else {
+    fail(`www LinkedIn profile was blocked: ${JSON.stringify(wwwLinkedin)}`);
+  }
+
+  const explicitHttps = verifyUrl('portfolio_url: "https://example.com/profile"', 'https://example.com/profile');
+  if (explicitHttps.verdict === 'pass' && explicitHttps.unsupportedUrls.length === 0) {
+    pass('explicit HTTPS source URL remains authorized');
+  } else {
+    fail(`explicit HTTPS source URL was blocked: ${JSON.stringify(explicitHttps)}`);
+  }
+
+  const falseDomains = [
+    ['foo.js', 'https://foo.js'],
+    ['foo.js/path', 'https://foo.js/path'],
+    ['cv.md', 'https://cv.md'],
+    ['cv.md/section', 'https://cv.md/section'],
+    ['1.0.0.0', 'https://1.0.0.0'],
+    ['2.3.4', 'https://2.3.4'],
+  ];
+  for (const [sourceValue, targetUrl] of falseDomains) {
+    const result = verifyUrl(`portfolio_url: "${sourceValue}"`, targetUrl);
+    if (result.verdict === 'block' && result.unsupportedUrls.length === 1) {
+      pass(`${sourceValue} is not accepted as a scheme-less authorized URL`);
+    } else {
+      fail(`${sourceValue} became an authorized URL: ${JSON.stringify(result)}`);
+    }
+  }
+  if ([...urlClaims('foo.js/path cv.md/section Version 1.0.0.0 and 2.3.4')].length === 0) {
+    pass('dotted file paths and numeric versions remain outside general URL extraction');
+  } else {
+    fail('general URL extraction accepted dotted file paths or numeric versions');
+  }
+
+  const differentLinkedin = verifyUrl('LinkedIn: linkedin.com/in/usuario', 'https://linkedin.com/in/otra-persona');
+  if (differentLinkedin.verdict === 'block'
+      && differentLinkedin.unsupportedUrls.includes('https://linkedin.com/in/otra-persona')) {
+    pass('a genuinely different profile URL remains blocked');
+  } else {
+    fail(`different profile URL was authorized: ${JSON.stringify(differentLinkedin)}`);
+  }
+
+  const differentHostname = verifyUrl(
+    'LinkedIn: linkedin.com/in/usuario',
+    'https://www.linkedin.com/in/usuario',
+  );
+  if (differentHostname.verdict === 'block'
+      && differentHostname.unsupportedUrls.includes('https://www.linkedin.com/in/usuario')) {
+    pass('a different hostname remains blocked');
+  } else {
+    fail(`different hostname was authorized: ${JSON.stringify(differentHostname)}`);
+  }
+
+  const differentQuery = verifyUrl(
+    'LinkedIn: linkedin.com/in/usuario?trk=profile',
+    'https://linkedin.com/in/usuario?trk=other',
+  );
+  if (differentQuery.verdict === 'block'
+      && differentQuery.unsupportedUrls.includes('https://linkedin.com/in/usuario?trk=other')) {
+    pass('a different query remains blocked');
+  } else {
+    fail(`different query was authorized: ${JSON.stringify(differentQuery)}`);
+  }
+
+  const bareDoesNotAuthorizeHttp = verifyUrl('LinkedIn: linkedin.com/in/usuario', 'http://linkedin.com/in/usuario');
+  const httpDoesNotAuthorizeHttps = verifyUrl('LinkedIn: http://linkedin.com/in/usuario', 'https://linkedin.com/in/usuario');
+  if (bareDoesNotAuthorizeHttp.verdict === 'block' && httpDoesNotAuthorizeHttps.verdict === 'block') {
+    pass('HTTP and HTTPS are not treated as automatically equivalent');
+  } else {
+    fail(`HTTP/HTTPS distinction was relaxed: ${JSON.stringify({ bareDoesNotAuthorizeHttp, httpDoesNotAuthorizeHttps })}`);
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

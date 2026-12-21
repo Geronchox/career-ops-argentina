@@ -25,7 +25,7 @@
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { outputLanguageInstruction, parseOutputLanguage } from './profile-language.mjs';
+import { outputLanguageInstruction, resolveProfileOutputLanguage } from './profile-language.mjs';
 import {
   formatReportNumber, releaseReportNumbers, reserveReportNumbers,
 } from './reserve-report-num.mjs';
@@ -203,7 +203,7 @@ const ofertaLogic   = readFile(PATHS.oferta, 'modes/oferta.md');
 const cvContent     = readFile(PATHS.cv,     'cv.md');
 const profileContent = readFile(PATHS.profile, 'modes/_profile.md');
 const profileYml    = readFile(PATHS.profileYml, 'config/profile.yml');
-const languageInstruction = outputLanguageInstruction(parseOutputLanguage(profileYml));
+const languageInstruction = outputLanguageInstruction(resolveProfileOutputLanguage(profileYml, jdText));
 
 // ---------------------------------------------------------------------------
 // Build system prompt with token budget management
@@ -281,6 +281,7 @@ try {
         { role: 'user',   content: `JOB DESCRIPTION TO EVALUATE:\n\n${jdText}` },
       ],
       stream: false,
+      think: false,
       // Ollama's native /api/chat reads generation params from `options` only.
       // This call targets that endpoint (NOT the OpenAI-compatible /v1 route,
       // which ignores `options` and has no num_ctx equivalent), so both the

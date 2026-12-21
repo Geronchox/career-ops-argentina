@@ -33,6 +33,11 @@ jobs:
             // system default, so edits to it are legit.
             const USER_PATHS = [
               /^cv\.md$/,
+              /(^|\/)\.env(?!\.example$)(\.|$)/,
+              /^config\/(cv-facts\.json|local-paths\.txt|benchmarks\.yml|plugins\.yml)$/,
+              /^modes\/_brief\.md$/,
+              /^documents\//,
+              /^templates\/cv-template\.legible\.html$/,
               /^config\/profile\.yml$/,
               /^modes\/_profile\.md$/,
               /^modes\/_custom\.md$/,

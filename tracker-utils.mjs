@@ -97,21 +97,26 @@ export function cell(v) {
 /**
  * Resolve the tracker file path for the current workspace.
  *
- * Supports both layouts: `data/applications.md` (boilerplate) and
- * `applications.md` (original root layout). The `CAREER_OPS_TRACKER` env var
- * overrides the path (used by tests and non-standard layouts). The result is
- * canonicalized so every script that locks or hashes the tracker path agrees
- * on one spelling.
+ * Supports both layouts: `data/applications.md` (canonical boilerplate) and
+ * `applications.md` (legacy root layout). Existing files keep their layout;
+ * a fresh workspace defaults to `data/applications.md`. The
+ * `CAREER_OPS_TRACKER` env var overrides the path (used by tests and
+ * non-standard layouts). The result is canonicalized so every script that
+ * locks or hashes the tracker path agrees on one spelling.
  *
  * @param {string} rootDir - The career-ops repository root.
  * @returns {string} Absolute canonical tracker path.
  */
 export function resolveTrackerPath(rootDir) {
+  const dataPath = join(rootDir, 'data', 'applications.md');
+  const rootPath = join(rootDir, 'applications.md');
   const raw = process.env.CAREER_OPS_TRACKER
     ? process.env.CAREER_OPS_TRACKER
-    : existsSync(join(rootDir, 'data/applications.md'))
-      ? join(rootDir, 'data/applications.md')
-      : join(rootDir, 'applications.md');
+    : existsSync(dataPath)
+      ? dataPath
+      : existsSync(rootPath)
+        ? rootPath
+        : dataPath;
   return canonicalizeTrackerPath(raw);
 }
 

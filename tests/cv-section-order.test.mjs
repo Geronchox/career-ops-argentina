@@ -750,6 +750,7 @@ try {
     // before parsing an argument.
     mkdirSync(join(sandbox, 'lib'), { recursive: true });
     copyFileSync(join(ROOT, 'lib', 'is-main-module.mjs'), join(sandbox, 'lib', 'is-main-module.mjs'));
+    copyFileSync(join(ROOT, 'lib', 'pdf-index-writer.mjs'), join(sandbox, 'lib', 'pdf-index-writer.mjs'));
 
     // theme-style.mjs and tracker-utils.mjs both `import * as yaml from
     // 'js-yaml'`, resolved by walking up into the repo's node_modules -- from
@@ -884,6 +885,7 @@ export const chromium = {
     // before parsing an argument.
     mkdirSync(join(sandbox, 'lib'), { recursive: true });
     copyFileSync(join(ROOT, 'lib', 'is-main-module.mjs'), join(sandbox, 'lib', 'is-main-module.mjs'));
+    copyFileSync(join(ROOT, 'lib', 'pdf-index-writer.mjs'), join(sandbox, 'lib', 'pdf-index-writer.mjs'));
 
     // theme-style.mjs and tracker-utils.mjs both `import * as yaml from
     // 'js-yaml'`, resolved by walking up into the repo's node_modules -- from

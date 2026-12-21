@@ -19,7 +19,7 @@
  * See DATA_CONTRACT.md for the full system/user layer definitions.
  */
 
-import { execFile, execFileSync, execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import { copyFileSync, readFileSync, writeFileSync, existsSync, unlinkSync, rmSync } from 'fs';
 import { join, dirname, posix as pathPosix } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -37,14 +37,13 @@ import { fileURLToPath, pathToFileURL } from 'url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
 
-const CANONICAL_REPO = 'https://github.com/santifer/career-ops.git';
-const RAW_VERSION_URL = 'https://raw.githubusercontent.com/santifer/career-ops/main/VERSION';
-const RELEASES_API = 'https://api.github.com/repos/santifer/career-ops/releases/latest';
+// This fork distributes its own tested main branch. Never fall back to upstream.
+export const UPDATE_REPOSITORY = 'Geronchox/career-ops-argentina';
+export const UPDATE_BRANCH = 'main';
+const CANONICAL_REPO = `https://github.com/${UPDATE_REPOSITORY}.git`;
 
-// Matches a semver, with or without a leading `v` and an optional
-// Release Please component prefix (e.g. `career-ops-v1.9.0` → `1.9.0`).
-// Anchoring on `(?:^|-)` lets the releases-API fallback parse our tags,
-// which Release Please always prefixes with the component name.
+// Accept plain versions and existing upstream tag spellings for compatibility.
+// The update source itself is resolved exclusively through authenticated Git.
 export const SEMVER_RE = /(?:^|-)v?(\d+\.\d+\.\d+)$/i;
 // 120s: local git commands are normally instant, but a cloud-evicted working
 // tree (iCloud "optimize storage", OneDrive dehydration) can stall a plain
@@ -166,6 +165,36 @@ const SYSTEM_PATHS = [
   'lib/context-budget.mjs',
   'lib/context-budget.test.mjs',
   'lib/golden-budget-analysis.mjs',
+  'lib/compensation-extractor.mjs',
+  'lib/compensation-policy.mjs',
+  'lib/compensation-requirements.mjs',
+  'lib/credential-requirement.mjs',
+  'lib/evaluation-postconditions.mjs',
+  'lib/experience-extractor.mjs',
+  'lib/jd-cleaner.mjs',
+  'lib/job-liveness.mjs',
+  'lib/empleosit-jobposting.mjs',
+  'lib/linkedin-discovery-options.mjs',
+  'lib/linkedin-job-metadata.mjs',
+  'lib/linkedin-pipeline-bridge.mjs',
+  'lib/location-policy.mjs',
+  'lib/role-resolver.mjs',
+  'lib/structured-provider.mjs',
+  'lib/structured-provider-config.mjs',
+  'lib/structured-execution.mjs',
+  'lib/structured-checkpoint.mjs',
+  'lib/structured-job-capture.mjs',
+  'lib/structured-prompt-packet.mjs',
+  'lib/structured-publication.mjs',
+  'lib/pdf-index-writer.mjs',
+  'lib/structured-evaluation.mjs',
+  'lib/structured-evaluation-materializer.mjs',
+  'lib/structured-cv.mjs',
+  'lib/structured-cv-materializer.mjs',
+  'lib/triage-engine.mjs',
+  'lib/triage-config.mjs',
+  'lib/triage-policy.mjs',
+  'lib/providers/',
   'img-to-pdf.mjs',
   'archive-posting.mjs',
   'jd-capture.mjs',
@@ -194,6 +223,7 @@ const SYSTEM_PATHS = [
   'update-system.mjs',
   'reserve-report-num.mjs',
   'scan.mjs',
+  'scan-filter-policy.mjs',
   'pipeline-lock.mjs',
   'portal-health-lock.mjs',
   'classify-tier.mjs',
@@ -224,6 +254,11 @@ const SYSTEM_PATHS = [
   'stats.mjs',
   'detect-reposts.mjs',
   'rank-pipeline.mjs',
+  'evaluate-pipeline.mjs',
+  'linkedin-discover.mjs',
+  'ollama-triage.mjs',
+  'triage-results.mjs',
+  'gmail-oauth.mjs',
   'discover-ats.mjs',
   'discover-ats.test.mjs',
   'check-table-freshness.mjs',
@@ -346,15 +381,27 @@ const SYSTEM_PATHS = [
   '.editorconfig',
   '.github/',
   'package.json',
+  'pnpm-lock.yaml',
   'build-cv-latex.mjs',
   'build-cv-html.mjs',
   'cv-sections-core.mjs',
   'cv-templates.mjs',
   'playwright.cv.config.mjs',
+  'test/compensation-extractor.test.mjs',
+  'test/compensation-policy.test.mjs',
   'test/cv-templates.test.mjs',
   'test/cover-resolver.test.mjs',
+  'test/credential-requirement.test.mjs',
+  'test/experience-extractor.test.mjs',
+  'test/job-liveness.test.mjs',
+  'test/linkedin-discovery-options.test.mjs',
+  'test/linkedin-job-metadata.test.mjs',
+  'test/linkedin-pipeline-bridge.test.mjs',
+  'test/location-policy.test.mjs',
   'test/pipeline-lock.test.mjs',
   'test/profile-photo.test.mjs',
+  'test/role-resolver.test.mjs',
+  'test/triage-policy.test.mjs',
   'templates/cv-template.zh-minimal.html',
   'test/zh-minimal-template.test.mjs',
   'test/cv-visual/',
@@ -418,6 +465,10 @@ const BOOTSTRAP_PATHS = [
 export const USER_PATHS = [
   'cv.md',
   'config/profile.yml',
+  'config/cv-facts.json',
+  'config/benchmarks.yml',
+  'config/local-paths.txt',
+  '.env',
   'modes/_profile.md',
   'modes/_custom.md',
   'modes/_brief.md',
@@ -601,17 +652,16 @@ function compareVersions(a, b) {
 
 function updateBackupBranchName(version, date = new Date()) {
   const stamp = date.toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}Z$/, 'Z');
+    .replace(/[-:.]/g, '');
   return `backup-pre-update-${version}-${stamp}`;
 }
 
 function backupTimestamp(branchName) {
-  const match = branchName.match(/-(\d{8}T\d{6}Z)$/);
+  const match = branchName.match(/-(\d{8}T\d{6})(\d{3})?Z$/);
   if (!match) return 0;
   const [date, time] = match[1].split('T');
   return Date.parse(
-    `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${time.slice(0, 2)}:${time.slice(2, 4)}:${time.slice(4, 6)}Z`,
+    `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${time.slice(0, 2)}:${time.slice(2, 4)}:${time.slice(4, 6)}.${match[2] || '000'}Z`,
   ) || 0;
 }
 
@@ -710,6 +760,7 @@ function gitQuiet(...args) {
   try {
     return execFileSync('git', args, {
       cwd: ROOT, encoding: 'utf-8', timeout, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     }).trim();
   } catch (err) {
     if (isTimeoutLikeError(err)) {
@@ -730,7 +781,7 @@ function gitQuiet(...args) {
  * @param {string[]} targetPaths - SYSTEM_PATHS read from the target updater.
  * @returns {string[]} Entries present in FETCH_HEAD but absent locally.
  */
-function missingFromTargetManifest(targetPaths) {
+function missingFromTargetManifest(targetPaths, targetRef = 'FETCH_HEAD') {
   const missing = [];
   for (const path of targetPaths) {
     const spec = path.endsWith('/') ? path.slice(0, -1) : path;
@@ -743,7 +794,7 @@ function missingFromTargetManifest(targetPaths) {
     if (path.endsWith('/')) {
       let treeFiles = [];
       try {
-        treeFiles = gitQuiet('ls-tree', '-r', '--name-only', 'FETCH_HEAD', '--', spec)
+        treeFiles = gitQuiet('ls-tree', '-r', '--name-only', targetRef, '--', spec)
           .split('\n').map(s => s.trim()).filter(Boolean);
       } catch {
         continue; // FETCH_HEAD unreadable for this spec — treat as stale, not missing
@@ -757,7 +808,7 @@ function missingFromTargetManifest(targetPaths) {
     // Only count it as missing when the target actually ships it — a manifest
     // entry the target no longer carries is a stale entry, not a failed update.
     try {
-      gitQuiet('cat-file', '-e', `FETCH_HEAD:${spec}`);
+      gitQuiet('cat-file', '-e', `${targetRef}:${spec}`);
       missing.push(path);
     } catch { /* absent upstream too — nothing to materialize */ }
   }
@@ -827,12 +878,13 @@ function pathMatchesManifest(file, entry) {
   return normalizedFile === normalizedEntry || normalizedFile.startsWith(`${normalizedEntry}/`);
 }
 
-export function staleSystemFiles(localFiles, remoteFiles, systemPaths, userPaths = USER_PATHS) {
+export function staleSystemFiles(localFiles, remoteFiles, systemPaths, userPaths = USER_PATHS, protectedPaths = []) {
   const remote = new Set([...remoteFiles].map(normalizeRepoPath));
+  const protectedFiles = new Set([...protectedPaths].map(normalizeRepoPath));
   if (remote.size === 0) return [];
   return [...localFiles]
     .map(normalizeRepoPath)
-    .filter((file) => !remote.has(file))
+    .filter((file) => !remote.has(file) && !protectedFiles.has(file))
     .filter((file) => systemPaths.some((entry) => pathMatchesManifest(file, entry)))
     .filter((file) => !userPaths.some((entry) => pathMatchesManifest(file, entry)));
 }
@@ -1273,143 +1325,126 @@ function rebuildDashboardBinaryIfNeeded() {
 
 // ── CHECK ───────────────────────────────────────────────────────
 
-// curl helper used by check() — curl works inside the Claude Code sandbox
-// where Node's built-in fetch() fails (ENOTFOUND) because the sandbox
-// routes network traffic through an HTTP/HTTPS proxy that fetch() does
-// not respect but curl handles transparently.  The --silent / --fail flags
-// match the failure-handling already used throughout apply().
-function curlGet(url, extraArgs = []) {
-  return new Promise((resolve) => {
-    execFile(
-      'curl',
-      ['--silent', '--fail', '--max-time', '10', ...extraArgs, url],
-      { encoding: 'utf-8', timeout: 12000 },
-      (error, stdout) => {
-        if (error) {
-          resolve(null);
-        } else {
-          resolve(stdout.trim());
-        }
-      }
-    );
-  });
+// Reuse an SSH/HTTPS origin only when it names this exact fork. Other origins
+// (including upstream and local test mirrors) cannot redirect the updater.
+// Git's credential helpers / insteadOf rules provide authentication; no HTTP
+// tokens, anonymous raw URLs, or release endpoints are needed.
+export function updateRepositoryUrl(ctx = {}) {
+  const runGit = ctx.git || gitQuiet;
+  let origin = '';
+  try { origin = runGit('remote', 'get-url', 'origin').trim(); } catch { /* use canonical HTTPS */ }
+  const expected = UPDATE_REPOSITORY.toLowerCase();
+  const match = origin.match(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^?#\s]+?)\/?$/i);
+  if (match && match[1].replace(/\.git$/i, '').toLowerCase() === expected) return origin;
+  return CANONICAL_REPO;
+}
+
+function validatedCommit(value) {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(String(value || ''))) {
+    throw new Error('Update target must be a full Git commit SHA.');
+  }
+  return String(value);
+}
+
+// The commit is captured immediately after fetch. Every later read uses that
+// immutable object, never a FETCH_HEAD that another operation may replace.
+export function fetchUpdateSnapshot(ctx = {}) {
+  const runGit = ctx.git || gitQuiet;
+  runGit('fetch', '--quiet', updateRepositoryUrl({ git: runGit }), UPDATE_BRANCH);
+  const commit = validatedCommit(runGit('rev-parse', '--verify', 'FETCH_HEAD^{commit}'));
+  let version = '';
+  try {
+    version = parseVersionFile(runGit('show', commit + ':VERSION')).match(SEMVER_RE)?.[1] || '';
+  } catch { /* missing VERSION is reported separately from access/network errors */ }
+  return { commit, version };
+}
+
+function updateCheckFailure(error) {
+  // Inspect only to classify; never echo Git's stderr (which may contain a URL
+  // with credentials from the user's own Git configuration).
+  const message = String(error?.stderr || error?.message || '');
+  if (/authentication failed|could not read username|terminal prompts disabled|repository not found|permission denied|access denied|403|401/i.test(message)) {
+    return 'auth-required';
+  }
+  if (/could not resolve|failed to connect|network is unreachable|connection (?:timed out|refused)|timed out|ETIMEDOUT/i.test(message)) {
+    return 'offline';
+  }
+  return 'update-check-failed';
+}
+
+// Returns the same JSON contract used by the CLI, with injectable Git for
+// behavioral tests. This function never reads candidate files.
+export function checkForUpdates(ctx = {}) {
+  const runGit = ctx.git || gitQuiet;
+  const local = ctx.localVersion ?? localVersion();
+  const source = { repository: UPDATE_REPOSITORY, branch: UPDATE_BRANCH };
+  let localCommit;
+  try {
+    // A copied folder nested inside another checkout is not its own install.
+    // Refuse it before any network access (also keeps script fixtures offline).
+    if (runGit('rev-parse', '--show-prefix')) return { status: 'not-a-git-checkout', local, ...source };
+    localCommit = runGit('rev-parse', '--verify', 'HEAD');
+  } catch { return { status: 'not-a-git-checkout', local, ...source }; }
+
+  let snapshot;
+  try { snapshot = fetchUpdateSnapshot({ git: runGit }); }
+  catch (error) { return { status: updateCheckFailure(error), local, ...source }; }
+
+  const details = { local, remote: snapshot.version, local_commit: localCommit, remote_commit: snapshot.commit, ...source };
+  if (!snapshot.version) return { status: 'no-remote-version', ...details };
+
+  try {
+    const remoteSource = runGit('show', snapshot.commit + ':update-system.mjs');
+    const remotePaths = extractArrayFromSource(remoteSource, 'SYSTEM_PATHS');
+    if (remotePaths.length === 0) throw new Error('Target has no system manifest.');
+    const paths = mergePathLists(SYSTEM_PATHS, remotePaths);
+    const drift = systemTreeDiffers(paths, snapshot.commit, { git: runGit });
+    const available = drift || compareVersions(local, snapshot.version) < 0;
+    const changeSummary = available
+      ? runGit('diff', '--stat', '--ignore-cr-at-eol', 'HEAD', snapshot.commit, '--', ...paths)
+      : '';
+    return {
+      status: available ? 'update-available' : 'up-to-date',
+      ...details,
+      ...(available ? { reason: drift ? 'system-files-changed' : 'version-changed' } : {}),
+      change_summary: changeSummary,
+      changelog: '',
+    };
+  } catch {
+    return { status: 'update-check-failed', ...details };
+  }
+}
+
+// --target pins the revision reviewed by the operator. Ordinary apply fetches
+// main and verifies that the selected revision belongs to it. Self-reexec uses
+// the already fetched commit and must not fetch a newer main halfway through.
+export function resolveApplyTarget(isReexec, ctx = {}) {
+  const runGit = ctx.git || gitQuiet;
+  const env = ctx.env || process.env;
+  const argv = ctx.argv || process.argv.slice(3);
+  if (isReexec && env.CAREER_OPS_UPDATE_TARGET_COMMIT) {
+    const pinned = validatedCommit(env.CAREER_OPS_UPDATE_TARGET_COMMIT);
+    runGit('cat-file', '-e', pinned + '^{commit}');
+    return pinned;
+  }
+  const positions = argv.flatMap((arg, index) => arg === '--target' ? [index] : []);
+  if (positions.length > 1) throw new Error('Specify --target only once.');
+  const selected = positions.length ? validatedCommit(argv[positions[0] + 1]) : null;
+  const snapshot = fetchUpdateSnapshot({ git: runGit });
+  if (!snapshot.version) throw new Error('The update source has no valid VERSION; nothing was applied.');
+  if (selected) {
+    try { runGit('merge-base', '--is-ancestor', selected, snapshot.commit); }
+    catch { throw new Error('Reviewed update target is not available on the configured main branch. Check again before applying.'); }
+  }
+  return selected || snapshot.commit;
 }
 
 async function check() {
-  // Respect dismiss flag
   if (existsSync(join(ROOT, '.update-dismissed'))) {
     console.log(JSON.stringify({ status: 'dismissed' }));
     return;
   }
-
-  const local = localVersion();
-  let remote = '';
-  let releaseVersion = '';
-  let changelog = '';
-  let localCommit = '';
-  let remoteCommit = '';
-
-  // Use curl instead of fetch() so the check works inside the Claude Code
-  // sandbox (see curlGet() above for rationale).  Two sources are tried;
-  // both failing is the only true-offline signal.
-  const [rawVersion, releaseRaw] = await Promise.all([
-    curlGet(RAW_VERSION_URL),
-    curlGet(RELEASES_API, [
-      '--header', 'Accept: application/vnd.github.v3+json',
-      '--header', 'User-Agent: career-ops-update-checker',
-    ]),
-  ]);
-
-  // VERSION is release metadata, not a complete description of the system
-  // tree. Compare the installed commit with main as well, so same-version
-  // manifest/file drift is visible (#2630). A failed commit lookup is
-  // deliberately conservative: version checks still work offline/behind a
-  // restricted git transport.
-  try { localCommit = gitQuiet('rev-parse', 'HEAD'); } catch { /* no git checkout */ }
-  const remoteRef = await curlGet('https://api.github.com/repos/santifer/career-ops/git/ref/heads/main', [
-    '--header', 'Accept: application/vnd.github+json',
-    '--header', 'User-Agent: career-ops-update-checker',
-  ]);
-  if (remoteRef !== null) {
-    try { remoteCommit = String(JSON.parse(remoteRef)?.object?.sha || '').trim(); } catch { /* malformed API response */ }
-  }
-
-  if (rawVersion !== null) {
-    try {
-      const raw = parseVersionFile(rawVersion);
-      const match = raw.match(SEMVER_RE);
-      remote = match ? match[1] : '';
-    } catch {
-      // Unparseable body; treat as no VERSION source
-    }
-  }
-
-  if (releaseRaw !== null) {
-    try {
-      const release = JSON.parse(releaseRaw);
-      changelog = release.body || '';
-      const rawTag = String(release.tag_name || '').trim();
-      const match = rawTag.match(SEMVER_RE);
-      releaseVersion = match ? match[1] : '';
-    } catch {
-      // Unparseable body; treat as no release source
-    }
-  }
-
-  if (!remote && !releaseVersion) {
-    // Both curl calls returned null → genuine network failure.
-    // If one returned non-null but unparseable, remote/releaseVersion are
-    // empty strings, which still reaches the offline branch — that's the
-    // right conservative behaviour (no version = can't determine status).
-    const bothNetworkFailed = rawVersion === null && releaseRaw === null;
-    const status = bothNetworkFailed ? 'offline' : 'no-remote-version';
-    console.log(JSON.stringify({ status, local }));
-    return;
-  }
-
-  // Use the higher version between VERSION file and GitHub Release
-  // (handles cases where VERSION file is not bumped after a release,
-  // or the raw host is unreachable but the API is).
-  if (!remote) {
-    remote = releaseVersion;
-  } else if (releaseVersion && compareVersions(releaseVersion, remote) > 0) {
-    remote = releaseVersion;
-  }
-
-  // SHA inequality alone is NOT drift. apply() commits upstream content as a
-  // NEW local commit on the install's own history, so after any successful
-  // update HEAD never equals upstream main again — treating SHA mismatch as
-  // drift made every post-apply check report system-files-changed forever.
-  // Settle it on CONTENT instead: fetch upstream (exactly what apply() does)
-  // and diff the committed system tree (#2630's same-version drift intent).
-  // Computed after the offline early-return above, so a machine with no
-  // network never pays for a doomed git fetch. Fetch/diff failure stays
-  // conservative (drift reported), matching the failed-commit-lookup policy
-  // at the top of this function.
-  let systemTreeDrift = false;
-  if (localCommit && remoteCommit && localCommit !== remoteCommit) {
-    try {
-      gitQuiet('fetch', '--quiet', CANONICAL_REPO, 'main');
-      systemTreeDrift = systemTreeDiffers(SYSTEM_PATHS, 'FETCH_HEAD');
-    } catch {
-      systemTreeDrift = true;
-    }
-  }
-
-  if (compareVersions(local, remote) >= 0 && !systemTreeDrift) {
-    console.log(JSON.stringify({ status: 'up-to-date', local, remote, local_commit: localCommit || undefined, remote_commit: remoteCommit || undefined }));
-    return;
-  }
-
-  console.log(JSON.stringify({
-    status: 'update-available',
-    local,
-    remote,
-    reason: systemTreeDrift ? 'system-files-changed' : 'version-changed',
-    local_commit: localCommit || undefined,
-    remote_commit: remoteCommit || undefined,
-    changelog: changelog.slice(0, 500),
-  }));
+  console.log(JSON.stringify(checkForUpdates()));
 }
 
 // ── .gitignore RECONCILE ────────────────────────────────────────
@@ -1592,6 +1627,9 @@ async function apply() {
   }
 
   try {
+    const updateRef = resolveApplyTarget(isReexec);
+    console.log(`Update source: ${UPDATE_REPOSITORY} (${UPDATE_BRANCH} @ ${updateRef.slice(0, 12)})`);
+
     // 1. Backup: create branch + stash uncommitted work (#915 bug 3).
     // The branch only captures committed state; any uncommitted edits are
     // invisible to `git branch` and can be lost if the update aborts.
@@ -1602,8 +1640,8 @@ async function apply() {
       try {
         const wip = git('stash', 'create');
         if (wip) {
-          git('update-ref', `refs/backup-pre-update-wip/${local}`, wip);
-          console.log(`WIP stash ref saved: refs/backup-pre-update-wip/${local} (recover with: git stash apply refs/backup-pre-update-wip/${local})`);
+          git('update-ref', `refs/backup-pre-update-wip/${backupBranch}`, wip);
+          console.log(`WIP stash ref saved: refs/backup-pre-update-wip/${backupBranch} (recover with: git stash apply refs/backup-pre-update-wip/${backupBranch})`);
         }
       } catch {
         // Non-fatal: stash creation can fail in bare repos or empty trees.
@@ -1612,9 +1650,7 @@ async function apply() {
       console.log(`Backup branch created: ${backupBranch}`);
     }
 
-    // 2. Fetch from canonical repo
-    console.log('Fetching latest from upstream...');
-    git('fetch', CANONICAL_REPO, 'main');
+    // 2. Use the fetched, pinned revision throughout both updater processes.
 
     if (!isReexec) {
       const timeout = reexecTimeoutMs();
@@ -1623,8 +1659,8 @@ async function apply() {
         // at load time must exist first. Resolve the fetched update-system.mjs's
         // relative-import closure and check out exactly those files, so a future
         // new top-level import can't reintroduce the self-reexec crash (#1245).
-        const reexecFiles = resolveReexecCheckout('FETCH_HEAD', 'update-system.mjs');
-        git('checkout', 'FETCH_HEAD', '--', ...reexecFiles);
+        const reexecFiles = resolveReexecCheckout(updateRef, 'update-system.mjs');
+        git('checkout', updateRef, '--', ...reexecFiles);
         execFileSync(process.execPath, ['update-system.mjs', 'apply'], {
           cwd: ROOT,
           stdio: 'inherit',
@@ -1632,6 +1668,7 @@ async function apply() {
           env: {
             ...process.env,
             CAREER_OPS_UPDATE_REEXEC: '1',
+            CAREER_OPS_UPDATE_TARGET_COMMIT: updateRef,
             CAREER_OPS_UPDATE_BACKUP_BRANCH: backupBranch,
             ...(updateForce ? { CAREER_OPS_UPDATE_FORCE: '1' } : {}),
           },
@@ -1652,7 +1689,7 @@ async function apply() {
     const updated = [];
     let remoteSystemPaths = [];
     try {
-      const remoteUpdaterSource = git('show', 'FETCH_HEAD:update-system.mjs');
+      const remoteUpdaterSource = git('show', `${updateRef}:update-system.mjs`);
       remoteSystemPaths = extractArrayFromSource(remoteUpdaterSource, 'SYSTEM_PATHS');
     } catch {
       // Older targets may not have update-system.mjs. Fall back to the
@@ -1669,7 +1706,7 @@ async function apply() {
     // so; `--force` overwrites. Either way a .bak of the local content is
     // written first, so the fix is recoverable even from the forced path.
     const preservedPaths = [];
-    const atRisk = locallyModifiedSystemFiles(updatePaths, 'FETCH_HEAD');
+    const atRisk = locallyModifiedSystemFiles(updatePaths, updateRef);
     if (atRisk.length > 0) {
       console.log('');
       console.log(`${atRisk.length} system file(s) differ from upstream because THIS install changed them:`);
@@ -1700,6 +1737,13 @@ async function apply() {
     const preserveSpecs = preservedPaths.map((file) => `${EXCLUDE_PATHSPEC_PREFIX}${file}`);
 
     const preservedSet = new Set(preservedPaths);
+    // Pruning is another write path: a local file excluded from checkout must
+    // not be deleted later as stale. Dirty/pre-staged files are protected even
+    // when local-edit detection cannot classify them. Preserve local path
+    // declarations too, using the same effective user layer as safety checks.
+    const protectedPrunePaths = new Set(
+      [...initialStatusPaths, ...preservedSet].map(normalizeRepoPath),
+    );
 
     const skippedPaths = [];
     for (const path of updatePaths) {
@@ -1714,7 +1758,7 @@ async function apply() {
         if (preservedHere.length > 0) {
           let upstreamFiles = [];
           try {
-            upstreamFiles = gitQuiet('ls-tree', '-r', '--name-only', 'FETCH_HEAD', '--', path)
+            upstreamFiles = gitQuiet('ls-tree', '-r', '--name-only', updateRef, '--', path)
               .split('\n').map((f) => f.trim()).filter(Boolean);
           } catch {
             // Unreadable entry — fall through to the normal checkout, which
@@ -1730,7 +1774,7 @@ async function apply() {
         // `error: pathspec '...' did not match any file(s) known to git`
         // immediately before the success banner — which reads as a failed
         // update and sends people chasing the wrong root cause (#1998).
-        gitQuiet('checkout', 'FETCH_HEAD', '--', path, ...preserveSpecs);
+        gitQuiet('checkout', updateRef, '--', path, ...preserveSpecs);
         updated.push(path);
       } catch (err) {
         // A path genuinely absent upstream is the expected skip. But the catch
@@ -1740,7 +1784,7 @@ async function apply() {
         // FETCH_HEAD before treating the failure as benign; otherwise rethrow.
         const spec = path.endsWith('/') ? path.slice(0, -1) : path;
         let absentUpstream = false;
-        try { gitQuiet('cat-file', '-e', `FETCH_HEAD:${spec}`); }
+        try { gitQuiet('cat-file', '-e', `${updateRef}:${spec}`); }
         catch { absentUpstream = true; }
         if (!absentUpstream) throw err;
         skippedPaths.push(path);
@@ -1759,7 +1803,7 @@ async function apply() {
       let remoteFiles = new Set();
       try {
         remoteFiles = new Set(
-          git('ls-tree', '-r', '--name-only', 'FETCH_HEAD')
+          git('ls-tree', '-r', '--name-only', updateRef)
             .split('\n').filter(Boolean).map((p) => p.replace(/\\/g, '/'))
         );
       } catch {
@@ -1767,7 +1811,7 @@ async function apply() {
       }
       if (remoteFiles.size > 0) {
         const localFiles = git('ls-files').split('\n').filter(Boolean);
-        for (const f of staleSystemFiles(localFiles, remoteFiles, SYSTEM_PATHS)) {
+        for (const f of staleSystemFiles(localFiles, remoteFiles, SYSTEM_PATHS, effectiveUserPaths(), protectedPrunePaths)) {
           try {
             unlinkSync(join(ROOT, f));
             updated.push(f);
@@ -1796,7 +1840,7 @@ async function apply() {
         let remoteFiles = new Set();
         try {
           remoteFiles = new Set(
-            git('ls-tree', '-r', '--name-only', 'FETCH_HEAD', '--', prunePrefix)
+            git('ls-tree', '-r', '--name-only', updateRef, '--', prunePrefix)
               .split('\n').filter(Boolean).map((p) => p.replace(/\\/g, '/'))
           );
         } catch {
@@ -1810,7 +1854,7 @@ async function apply() {
         if (remoteFiles.size > 0) {
           const localFiles = git('ls-files', '--', prunePrefix).split('\n').filter(Boolean);
           for (const f of localFiles) {
-            if (!remoteFiles.has(f.replace(/\\/g, '/'))) {
+            if (!remoteFiles.has(f.replace(/\\/g, '/')) && !protectedPrunePaths.has(normalizeRepoPath(f))) {
               // Per-file isolation: one failed unlink (locked file, permissions)
               // must not abort pruning the rest.
               try {
@@ -1844,7 +1888,7 @@ async function apply() {
     // and what it could only prevent inside this repository.
     try {
       const gitignorePath = join(ROOT, '.gitignore');
-      const upstreamGitignore = gitShowRaw('FETCH_HEAD:.gitignore');
+      const upstreamGitignore = gitShowRaw(`${updateRef}:.gitignore`);
       // Uncommitted local edits to .gitignore are the user's, and that is a
       // routine state rather than an exotic one: agent-inbox.mjs's own
       // ensureGitignored() appends a rule without committing it. Such a file
@@ -1887,7 +1931,7 @@ async function apply() {
       // Never abort an update over this, but never swallow it either: a silent
       // skip here is precisely how the original bug stayed invisible.
       console.error(`Could not reconcile .gitignore: ${err.message}`);
-      console.error('Your own rules were left untouched. Compare manually with: git diff FETCH_HEAD -- .gitignore');
+      console.error(`Your own rules were left untouched. Compare manually with: git diff ${updateRef} -- .gitignore`);
     }
 
     // Lazy import: keep update-system.mjs self-loading (see the top-of-file
@@ -1967,19 +2011,8 @@ async function apply() {
       throw violation;
     }
 
-    // 5. Install any new dependencies
-    try {
-      execSync('npm install --silent', { cwd: ROOT, timeout: NPM_INSTALL_TIMEOUT_MS });
-    } catch {
-      console.log('npm install skipped (may need manual run)');
-    }
-
-    // 5b. Ensure Playwright browser binary is up to date after npm install
-    try {
-      execSync('npx playwright install chromium', { cwd: ROOT, timeout: PLAYWRIGHT_INSTALL_TIMEOUT_MS, stdio: 'ignore' });
-    } catch {
-      console.log('playwright install skipped (run manually: npx playwright install chromium)');
-    }
+    // 5. Dependencies must be usable before reporting a completed update.
+    installUpdateDependencies();
 
     // 6. Rebuild compiled dashboard if Go sources changed
     rebuildDashboardBinaryIfNeeded();
@@ -2078,7 +2111,7 @@ async function apply() {
     // Re-running apply fixes it (the first pass did update update-system.mjs
     // itself, so the second pass uses the target manifest) — but only if the
     // user is told, instead of being shown "Update complete" (#1998).
-    const unmaterialized = missingFromTargetManifest(remoteSystemPaths);
+    const unmaterialized = missingFromTargetManifest(remoteSystemPaths, updateRef);
     if (unmaterialized.length > 0) {
       console.error(`\nUpdate incomplete: v${local} → v${remote}`);
       console.error(`${unmaterialized.length} path(s) from the target manifest were not checked out:`);
@@ -2102,6 +2135,77 @@ async function apply() {
     // Remove lock
     if (!isReexec && existsSync(lockFile)) unlinkSync(lockFile);
   }
+}
+
+// Dependency failures leave recoverable system changes, but are not a usable
+// installation. Keep the non-zero result so callers never show "ready".
+export function updatePackageManager(ctx = {}) {
+  const root = ctx.root || ROOT;
+  const env = ctx.env || process.env;
+  const supported = (value) => {
+    if (value !== 'npm' && value !== 'pnpm') {
+      throw new Error('Unsupported update package manager. Use npm or pnpm.');
+    }
+    return value;
+  };
+  if (env.CAREER_OPS_UPDATE_PACKAGE_MANAGER !== undefined) {
+    return supported(env.CAREER_OPS_UPDATE_PACKAGE_MANAGER);
+  }
+  const packagePath = join(root, 'package.json');
+  if (existsSync(packagePath)) {
+    let manifest;
+    try { manifest = JSON.parse(readFileSync(packagePath, 'utf8')); }
+    catch (cause) { throw new Error('Cannot read package.json to select the update package manager.', { cause }); }
+    if (manifest.packageManager !== undefined) {
+      if (typeof manifest.packageManager !== 'string') return supported(null);
+      return supported(manifest.packageManager.split('@')[0]);
+    }
+  }
+  return existsSync(join(root, 'pnpm-lock.yaml')) ? 'pnpm' : 'npm';
+}
+
+export function installUpdateDependencies(ctx = {}) {
+  const run = ctx.execSync || execSync;
+  const root = ctx.root || ROOT;
+  const manager = updatePackageManager({ ...ctx, root });
+  const installCommand = manager === 'pnpm' ? 'pnpm install --frozen-lockfile' : 'npm install --silent';
+  const browserCommand = manager === 'pnpm' ? 'pnpm exec playwright install chromium' : 'npx playwright install chromium';
+  (ctx.log || console.log)(`Installing update dependencies with ${manager}...`);
+  try {
+    run(installCommand, { cwd: root, timeout: NPM_INSTALL_TIMEOUT_MS, stdio: 'inherit' });
+  } catch (cause) {
+    throw new Error(`Update incomplete: ${manager} install failed. System files may be staged. Fix dependencies and re-run apply, or use rollback.`, { cause });
+  }
+  try {
+    run(browserCommand, { cwd: root, timeout: PLAYWRIGHT_INSTALL_TIMEOUT_MS, stdio: 'inherit' });
+  } catch (cause) {
+    throw new Error(`Update incomplete: Playwright installation failed. Run ${browserCommand} and re-run apply, or use rollback.`, { cause });
+  }
+}
+
+// git checkout of a directory does not remove files added by an update.
+// Include staged additions from a failed apply as well as committed modules.
+// The run-specific WIP snapshot protects files already staged before apply.
+export function removeRollbackSystemAdditions(backupRef, systemPaths, ctx = {}) {
+  const runGit = ctx.git || gitQuiet;
+  const userPaths = ctx.userPaths || effectiveUserPaths();
+  const wipRef = 'refs/backup-pre-update-wip/' + backupRef;
+  const protectedPaths = new Set();
+  const refs = runGit('for-each-ref', '--format=%(refname)', wipRef).split('\n');
+  if (refs.includes(wipRef)) {
+    const originalAdditions = runGit('diff', '--name-only', '-z', '--diff-filter=A', backupRef, wipRef, '--', ...systemPaths);
+    for (const file of originalAdditions.split('\0').filter(Boolean)) protectedPaths.add(file);
+  }
+  const added = runGit('diff', '--name-only', '-z', '--diff-filter=A', backupRef, '--', ...systemPaths)
+    .split('\0').filter(Boolean);
+  const violations = new Set(userLayerViolations(added, systemPaths, userPaths));
+  const removed = [];
+  for (const file of added) {
+    if (violations.has(file) || protectedPaths.has(file)) continue;
+    runGit('rm', '-f', '--', file);
+    removed.push(file);
+  }
+  return { removed, protectedPaths };
 }
 
 // ── ROLLBACK ────────────────────────────────────────────────────
@@ -2129,13 +2233,12 @@ function rollback() {
     //   (b) anything else — propagate so we don't silently leave the
     //       working tree in a partially-restored state.
     //
-    // Limitation: `git checkout <ref> -- <dir>` restores blobs from
-    // the backup tree but doesn't remove files that were added INSIDE
-    // an already-tracked directory between backup and rollback. Rolling
-    // back per-file via `git diff --name-status <backup>` would catch
-    // that but is a larger change; tracked separately if it ever bites.
+    // Remove newly introduced tracked files inside existing system directories
+    // before restoring their older contents. Never recursively remove a local
+    // directory: it may contain untracked files belonging to this install.
     const restored = [];
-    const removed = [];
+    const { removed, protectedPaths } = removeRollbackSystemAdditions(latest, SYSTEM_PATHS);
+    const preserveSpecs = [...protectedPaths].map((file) => `${EXCLUDE_PATHSPEC_PREFIX}${file}`);
     for (const path of SYSTEM_PATHS) {
       try {
         git('checkout', latest, '--', path);
@@ -2151,23 +2254,14 @@ function rollback() {
         if (existedInBackup) {
           throw err;
         }
-        // Path was introduced by a later apply() — remove it so the
-        // tree truly matches the backup. `git rm` stages the deletion
-        // for tracked files; `rmSync` cleans up the untracked-but-
-        // on-disk case (e.g. an apply() that crashed between checkout
-        // and commit, leaving the path untracked locally).
-        git('rm', '-r', '-f', '--ignore-unmatch', '--', pathspec);
-        try {
-          rmSync(join(ROOT, pathspec), { recursive: true, force: true });
-        } catch {
-          // Already gone, or not present on disk — fine.
-        }
-        removed.push(pathspec);
+        // Absent from the backup: introduced tracked files were handled above.
+        // Do not recursively delete this path; it may also hold untracked or
+        // pre-staged local work that the update never owned.
       }
     }
 
-    if (restored.length > 0) addPaths(restored);
-    const rollbackPaths = [...restored, ...removed];
+    if (restored.length > 0) addPaths([...restored, ...preserveSpecs]);
+    const rollbackPaths = [...restored, ...removed, ...preserveSpecs];
     try {
       // Scope the commit to the rollback paths (#915 bug 2). A bare
       // `git commit` would sweep unrelated staged files into the rollback.
@@ -2214,7 +2308,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       case 'rollback': rollback(); break;
       case 'dismiss': dismiss(); break;
       default:
-        console.log('Usage: node update-system.mjs [check|apply [--force]|rollback|dismiss]');
+        console.log('Usage: node update-system.mjs [check|apply [--target <commit>] [--force]|rollback|dismiss]');
         process.exit(1);
     }
   } catch (err) {

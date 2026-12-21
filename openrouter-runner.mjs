@@ -23,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import * as yaml from 'js-yaml';
-import { outputLanguageInstruction, parseOutputLanguage } from './profile-language.mjs';
+import { outputLanguageInstruction, resolveProfileOutputLanguage } from './profile-language.mjs';
 import {
   formatReportNumber, releaseReportNumbers, reserveReportNumbers,
 } from './reserve-report-num.mjs';
@@ -358,8 +358,10 @@ function loadContext() {
   };
 }
 
-export function buildSystemPrompt(modeContent, ctx) {
-  const languageInstruction = outputLanguageInstruction(parseOutputLanguage(ctx.profile));
+export function buildSystemPrompt(modeContent, ctx, jdText = '') {
+  const languageInstruction = outputLanguageInstruction(
+    resolveProfileOutputLanguage(ctx.profile, jdText),
+  );
   return [
     ctx.shared,
     ctx.profileMode,
@@ -639,7 +641,7 @@ async function cmdEvaluate(input, ctx) {
   }
 
   console.log('\nEvaluating...');
-  const systemPrompt = buildSystemPrompt(modeContent, ctx);
+  const systemPrompt = buildSystemPrompt(modeContent, ctx, jdText);
 
   let resultObj;
   try {

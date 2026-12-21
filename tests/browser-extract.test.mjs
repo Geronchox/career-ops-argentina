@@ -76,6 +76,28 @@ try {
     fail(`normalizeJd => ${JSON.stringify(jd)}`);
   }
 
+  const linkedInJd = normalizeJd(
+    {
+      title: 'Python Developer',
+      text: 'Job description',
+      headerText:
+        'Python Developer\nCórdoba, Córdoba, Argentina\nHíbrido\nYa no se aceptan solicitudes',
+      labels: [
+        'Híbrido',
+        'Ya no se aceptan solicitudes',
+      ],
+    },
+    'https://www.linkedin.com/jobs/view/123',
+  );
+  if (
+    linkedInJd.metadata?.applicationStatus === 'closed' &&
+    linkedInJd.metadata?.workplaceType === 'hybrid'
+  ) {
+    pass('normalizeJd includes structured LinkedIn job metadata');
+  } else {
+    fail(`normalizeJd LinkedIn metadata => ${JSON.stringify(linkedInJd.metadata)}`);
+  }
+
   // normalizeJd honors a custom text cap (a long JD is truncated at the cap, not
   // silently at the 12000 default) while leaving the default behavior unchanged.
   const longText = 'y'.repeat(20000);

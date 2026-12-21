@@ -24,6 +24,7 @@ console.log('\nclassify-tier.mjs — the leftmost level marker is the role\'s ow
 
 try {
   const { classifyTier } = await import(pathToFileURL(join(ROOT, 'classify-tier.mjs')).href);
+  const { buildScreeningTitle, buildTitleFilter } = await import(pathToFileURL(join(ROOT, 'scan.mjs')).href);
 
   const check = (title, expected) => {
     const got = classifyTier(title);
@@ -175,6 +176,41 @@ try {
   check('Junior Associate, Dean Witter', 'entry');
   check('Associate Counsel, Office of the General Counsel', 'entry');
   check('Associate Counsel - Office of General Counsel', 'entry');
+
+  // ── scan.mjs screens separate seniority without changing the stored title ──
+  const titleMatches = buildTitleFilter({
+    positive: ['programador', 'full-stack developer'],
+    negative: ['word:senior'],
+  });
+  const skipTiers = ['senior'];
+  const isFiltered = (job) => {
+    const screeningTitle = buildScreeningTitle(job);
+    return !titleMatches(screeningTitle) || skipTiers.includes(classifyTier(screeningTitle));
+  };
+
+  const senior = { title: 'Full-Stack Developer – Python / FastAPI / React', seniority: 'Senior' };
+  const semiSenior = { title: 'Programador Full-Stack (Contabilidad)', seniority: 'Semi Senior' };
+  const junior = { title: 'Full-Stack Developer – Python / FastAPI / React', seniority: 'Junior' };
+  const legacy = { title: 'Full-Stack Developer – Python / FastAPI / React' };
+
+  if (isFiltered(senior)) pass('scan screening filters a neutral title with separate Senior metadata');
+  else fail('scan screening should filter separate Senior metadata');
+
+  if (isFiltered(semiSenior)) pass('scan screening filters a neutral title with separate Semi Senior metadata');
+  else fail('scan screening should filter separate Semi Senior metadata');
+
+  if (!isFiltered(junior)) pass('scan screening does not reject separate Junior metadata as senior');
+  else fail('scan screening should keep separate Junior metadata');
+
+  if (buildScreeningTitle(legacy) === legacy.title && !isFiltered(legacy))
+    pass('providers without seniority keep the previous title-only screening behavior');
+  else fail('title-only screening changed for providers without seniority');
+
+  const originalTitle = senior.title;
+  buildScreeningTitle(senior);
+  if (senior.title === originalTitle)
+    pass('building the screening title does not mutate the stored title');
+  else fail(`stored title was mutated to ${JSON.stringify(senior.title)}`);
 
 } catch (error) {
   fail(`classify-tier.mjs tests could not run: ${error.message}`);

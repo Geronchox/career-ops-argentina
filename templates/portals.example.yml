@@ -238,6 +238,69 @@
 #         - "llm"
 #         - "claude"
 
+# -- Reusable per-source filter profiles (optional; scan.mjs only) --
+# A tracked_companies or job_boards entry can select a named profile with
+# `filter_profile`. Profiles may replace ONLY title_filter and content_filter;
+# location, age, salary, country eligibility, visa, trust, tiers and every
+# other gate remain global. Names are exact and case-sensitive.
+#
+# Resolution happens independently for each whole block:
+#   profile.<filter>, when present > global <filter> > scanner default
+# There is no deep merge. If a profile supplies title_filter but omits
+# `negative`, that profile has an empty negative list; it does not inherit the
+# global negatives. If it omits content_filter entirely, the complete global
+# content_filter is inherited. by_title_keyword is matched against the
+# effective title_filter for that source.
+#
+# Invalid profiles, unknown keys, or missing references fail the scan before
+# any provider is fetched. This example is commented out, so copying the
+# template does not activate it.
+#
+# filter_profiles:
+#   internships:
+#     title_filter:
+#       positive:
+#         - software
+#         - sistemas
+#         - desarrollo
+#         - developer
+#         - engineer
+#         - programación
+#         - datos
+#         - IA
+#         - BI
+#         - soporte
+#         - automatización
+#         - IT
+#       negative: []
+#
+#     # Optional. Omit the whole block to inherit global content_filter.
+#     # content_filter:
+#     #   positive: [...]
+#     #   negative: [...]
+#
+# Then reference it from a source (under job_boards or tracked_companies):
+#
+# job_boards:
+
+  # Empleos IT Argentina — bounded, multi-page job-board provider.
+  # IMPORTANT: start from search results, NOT the homepage. Pages 2+ are read
+  # ONLY when original HTML exposes a same-path 'next' link; no URL guesses.
+  # max_pages limits listing pages; max_jobs limits complete JD captures.
+  # Robots, minimum 10-second spacing and detail request cap still apply.
+  # - name: Empleos IT Argentina
+  #   provider: empleosit
+  #   careers_url: https://www.empleosit.com.ar/search-results-jobs/
+  #   enabled: true
+  #   max_pages: 3           # optional, default 3, maximum 10
+  #   max_jobs: 5            # optional, default 5 valid JD, maximum 20
+  #   aggregator: true       # optional, marks a multi-employer board for repost tools
+  #   filter_profile: internships   # optional, if configured above
+#   - name: "UTN FRC — Pasantías"
+#     provider: utn-frc
+#     enabled: true
+#     filter_profile: internships
+
 # -- Visa / work-authorization filter (optional) --
 # Surfaces roles that sponsor a work visa (H-1B / H-1B1 / O-1 for the US, plus
 # the generic "visa sponsorship" wording) and drops roles that explicitly refuse
@@ -781,7 +844,7 @@ search_queries:
 # URL to detect, so they must be selected with an explicit `provider:`
 # field: 4dayweek, agentic-jobs, arbeitnow, arbeitsagentur, flowxtra, getonbrd, glints,
 # himalayas, ibm, jobbankca, jobicy, jobstreet, justjoin, landingjobs, mycareersfuture, nofluffjobs, remoteok, remotive, senjob,
-# manfred, thehub, vdab, weworkremotely, workingnomads, wttj, a16z-speedrun-talent. Examples for every built-in provider are below.
+# manfred, thehub, utn-frc, universia, vdab, weworkremotely, workingnomads, wttj, a16z-speedrun-talent. Examples for every built-in provider are below.
 
 # ── Built-in provider examples ────────────────────────────────────
 # Commented config for each provider in providers/. Copy a stanza into
@@ -1140,6 +1203,10 @@ search_queries:
 #   provider: senjob                      # listings only; robots.txt keeps CVs off-limits
 #   enabled: true                         # ~40 postings/page, tech roles are a thin slice
 #
+# - name: UTN FRC — Pasantías             # multi-employer internships in Córdoba, Argentina
+#   provider: utn-frc                     # fixed SSR listing + one global REST date request
+#   enabled: true
+#
 # - name: Hacker News "Who is hiring?"    # monthly "Ask HN: Who is hiring?" thread
 #   provider: hackernews
 #   enabled: true
@@ -1200,6 +1267,19 @@ search_queries:
 #     careers_url: https://careers.example.com
 #     provider: teamtailor
 #     enabled: true
+#
+# HiringRoom: add one entry per employer/agency to tracked_companies above.
+# Use the exact public listing URL, not a vacancy or an /internal_jobs page.
+# New-layout tenants must use /portal/jobs when /jobs redirects to /portal.
+# Experimental: validate the tenant's automation policy and a dry run first.
+#
+#   - name: Example Company
+#     provider: hiringroom
+#     careers_url: https://example.hiringroom.com/jobs
+#     enabled: true
+#     max_jobs: 10       # complete JDs, 1–50; detail attempts capped separately
+#     max_pages: 3       # 1–10; only published, sequential next-page links
+#     # filter_profile: internships  # optional existing named filter profile
 #
 # Some JibeApply sites run on a branded custom domain rather than
 # *.jibeapply.com (iCIMS acquired Jibe in 2019, and tenants can front the
@@ -2221,6 +2301,15 @@ tracked_companies:
 # Same title/location filtering and dedup apply.
 
 job_boards:
+
+  # Universia Argentina's public REST listing (100 rows/page, no auth). The
+  # provider reads descriptions from the aggregate response and makes no
+  # per-job requests. Uncomment together with the internships filter profile
+  # near the top of this file.
+  # - name: "Universia Argentina"
+  #   provider: universia
+  #   enabled: true
+  #   filter_profile: internships
 
   # ── SolidJobs (Polish market) ──────────────────────────────────────
   # Public API — no auth needed. Division in URL path, campaign=career-ops for tracking.

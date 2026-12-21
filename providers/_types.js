@@ -18,12 +18,16 @@
  * @property {string} company  May be empty when the source can't expose it
  *                             at the list-page level; populated downstream.
  * @property {string} location May be empty.
+ * @property {string} [seniority] Seniority label when the source exposes it
+ *                                separately from the title.
  * @property {string} [description] Job description text, populated ONLY when the
  *                               provider's list payload carries it for free (no
  *                               extra per-job request — the scanner is zero-token),
  *                               or when a board opts into vdab/smartrecruiters-style
  *                               `fetchDetails` (bounded per-job enrichment, skipped
- *                               while probing). Lever/Ashby supply it via
+ *                               while probing), or a full-JD provider uses a
+ *                               bounded detail budget (empleosit/hiringroom).
+ *                               Lever/Ashby supply it via
  *                               `descriptionPlain`; most providers omit it.
  *                               Consumed by scan.mjs's content_filter; an
  *                               empty/absent value always passes the filter.
@@ -37,6 +41,19 @@
  *                                   'invalid_url', 'suspicious_domain').
  * @property {'high'|'medium'|'low'} [trustLevel] Classification derived from
  *                                                 trustScore.
+ */
+
+/**
+ * Deterministic evidence for one exact posting URL. Providers may expose this
+ * optional capability when their public API is more authoritative than the
+ * rendered posting page. The structured pipeline persists this shape before
+ * any model call; posting content remains untrusted data.
+ *
+ * @typedef {object} PostingCapture
+ * @property {string} url       Provider-validated canonical posting URL.
+ * @property {string} title     Posting title.
+ * @property {string} text      Non-empty normalized job-description evidence.
+ * @property {object} [metadata] Additional deterministic source fields.
  */
 
 /**
@@ -109,6 +126,11 @@
  *                              paginating providers (avature, workday) to throttle between page
  *                              requests. May be absent — providers fall back to a native
  *                              `setTimeout`-based delay.
+ * @property {{titleSkipped?: number}} [prefilterStats] Optional per-target counter
+ *                              populated by providers that can safely reject
+ *                              corroborated listing titles BEFORE JD detail
+ *                              requests. scan.mjs reports this separately
+ *                              from its post-fetch title-filter count.
  */
 
 /**
@@ -118,6 +140,10 @@
  * @typedef {object} Provider
  * @property {string} id                                                       Unique across all loaded providers.
  * @property {((entry: PortalEntry) => (DetectHit | null))} [detect]           Optional auto-detection.
+ * @property {((url: string, ctx: Context) => Promise<PostingCapture | null>)} [capturePosting]
+ *   Optional deterministic capture for one posting URL. Return null without
+ *   network I/O when the provider does not recognize the URL. Throw after
+ *   recognizing its URL family if validation, transport, or payload checks fail.
  * @property {(entry: PortalEntry, ctx: Context) => Promise<Job[]>} fetch      Required.
  */
 

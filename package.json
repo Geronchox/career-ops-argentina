@@ -7,10 +7,12 @@
     "node": ">=18"
   },
   "scripts": {
+    "demo": "node scripts/demo-argentina.mjs",
     "doctor": "node doctor.mjs",
     "or": "node openrouter-runner.mjs",
     "or:scan": "node openrouter-runner.mjs scan",
     "or:pipeline": "node openrouter-runner.mjs pipeline",
+    "pipeline:evaluate": "node evaluate-pipeline.mjs",
     "or:eval": "node openrouter-runner.mjs evaluate",
     "or:apply": "node openrouter-runner.mjs apply",
     "verify": "node verify-pipeline.mjs",
@@ -44,6 +46,7 @@
     "verify:portals": "node verify-portals.mjs",
     "tracker": "node tracker.mjs",
     "find": "node find.mjs",
+    "triage:results": "node triage-results.mjs",
     "patterns": "node analyze-patterns.mjs",
     "calibrate": "node calibrate.mjs",
     "upskill": "node upskill.mjs",
@@ -86,16 +89,16 @@
     "ai-agent-skill"
   ],
   "author": "Santiago Fernández de Valderrama <hi@santifer.io> (https://santifer.io)",
-  "homepage": "https://santifer.io",
+  "homepage": "https://github.com/Geronchox/career-ops-argentina",
   "repository": {
     "type": "git",
-    "url": "https://github.com/santifer/career-ops"
+    "url": "https://github.com/Geronchox/career-ops-argentina"
   },
   "license": "MIT",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
-    "dotenv": "^17.0.0",
-    "js-yaml": "^5.3.0",
-    "playwright": "1.62.1"
+    "dotenv": "^18.0.7",
+    "js-yaml": "^5.4.1",
+    "playwright": "1.63.0"
   }
 }

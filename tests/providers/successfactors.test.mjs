@@ -161,6 +161,56 @@ try {
   if (parseTiles('<!DOCTYPE html>', jobBase).length === 0) pass('parseTiles returns [] for an empty fragment');
   else fail('parseTiles should return [] for an empty fragment');
 
+  const claro = { name: 'Claro Argentina', careers_url: 'https://claroempleos-aup.com/go/Argentina/2630717/' };
+  const categoryApi = 'https://claroempleos-aup.com/tile-search-results/category/2630717';
+  const categoryPages = new Map([
+    [`${categoryApi}?startrow=0`, `
+      <li class="job-tile job-id-901" data-url="/job/Cordoba-Analista-QA/901/">
+        <a class="jobTitle-link" href="/job/Cordoba-Analista-QA/901/">Analista QA</a>
+        <span aria-describedby="job-901-desktop-section-location-value">Ubicación</span>
+        <div id="job-901-desktop-section-location-value"> Córdoba, ARGENTINA </div>
+      </li>
+      <li class="job-tile job-id-902" data-url="/job/sin-titulo/902/"></li>`],
+    [`${categoryApi}?startrow=2`, `
+      <li class="job-tile job-id-903" data-url="/job/Cordoba-Desarrollador/903/">
+        <a class="jobTitle-link" href="/job/Cordoba-Desarrollador/903/">Desarrollador</a>
+      </li>`],
+    [`${categoryApi}?startrow=3`, '<!DOCTYPE html>'],
+  ]);
+  const categoryRequests = [];
+  const categoryJobs = await sf.fetch(claro, {
+    fetchText: async (url) => {
+      categoryRequests.push(url);
+      return categoryPages.get(url) ?? '<!DOCTYPE html>';
+    },
+    fetchJson: async () => { throw new Error('unexpected global search'); },
+  });
+  if (categoryRequests.join(',') === [...categoryPages.keys()].join(',')
+      && categoryJobs.length === 2
+      && categoryJobs[0]?.location === 'Córdoba, ARGENTINA'
+      && categoryJobs[1]?.url === 'https://claroempleos-aup.com/job/Cordoba-Desarrollador/903/') {
+    pass('RMK category fetch keeps the displayed location and paginates by returned cards, including skipped cards');
+  } else {
+    fail(`RMK category fetch wrong: ${JSON.stringify({ categoryRequests, categoryJobs })}`);
+  }
+
+  const emptyCategoryRequests = [];
+  const emptyCategory = await sf.fetch(claro, {
+    fetchText: async (url) => {
+      emptyCategoryRequests.push(url);
+      return '<!DOCTYPE html>';
+    },
+    fetchJson: async (url) => {
+      emptyCategoryRequests.push(url);
+      return { jobSearchResult: [] };
+    },
+  });
+  if (emptyCategory.length === 0 && emptyCategoryRequests.join(',') === `${categoryApi}?startrow=0`) {
+    pass('an empty RMK category stays scoped to that category');
+  } else {
+    fail(`empty RMK category wrong: ${JSON.stringify({ emptyCategory, emptyCategoryRequests })}`);
+  }
+
   // ── CSB (Career Site Builder) strategy — JSON jobs API ────────────────────
   const { extractLocales, parseCsbDate, cleanCsbLocation, parseCsbJobs } = successfactorsModule;
 

@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   analyze:
+    # Private forks without code scanning cannot upload results. Set the
+    # ENABLE_CODEQL repository variable to true once the feature is enabled.
+    if: ${{ !github.event.repository.private || vars.ENABLE_CODEQL == 'true' }}
     name: Analyze
     runs-on: ubuntu-latest
     strategy:

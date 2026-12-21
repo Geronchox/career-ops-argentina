@@ -3,6 +3,20 @@
 Optional pass:
 - **`--hm-audit`:** `/career-ops pdf --hm-audit` adds the hiring-manager audit at Step 20 — an adversarial read of the tailored CV by a separate, research-grounded reviewer before it becomes a PDF (`modes/pdf/hm-audit.md`). Off by default: it costs a subagent dispatch plus web research. Turn it on per run with the flag, or for every run in your own `modes/_custom.md`.
 
+## Candidate fact fidelity (hard gate)
+
+### Full pipeline fact gate
+
+Read this file in full whenever PDF generation is part of a larger pipeline. `jd-skill-gap.mjs` and `verify-cv-facts.mjs` are mandatory gates, not optional guidance.
+
+### CV claim fidelity for structured payloads
+
+- Every generated sentence must be directly entailed by `cv.md`, `article-digest.md`, or another allowed candidate source. Reframing may reduce specificity; it may not strengthen the claim.
+- Never invent a portfolio/GitHub URL, award, outcome, proficiency adjective, collaboration story, schedule, app-store delivery, diagnostic artifact, or future learning/implementation commitment. Missing links stay absent/null and unsupported JD keywords stay gaps.
+- Do not turn participation, qualification, or selection into winning, graduating with honors, or another stronger outcome.
+- Do not turn a short retail/service role into compliance, fiscal, leadership, or performance claims unless those exact responsibilities are sourced.
+- A passing fact gate is required before `generate-pdf.mjs`. If the gate is skipped, inconclusive, or fails, the PDF step failed and the pipeline row must remain pending.
+
 ## Full pipeline
 
 ## Application-scoped artifacts

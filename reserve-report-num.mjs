@@ -113,12 +113,13 @@ function sentinelPath(reportsDir, num) {
   return join(reportsDir, `${formatReportNumber(num)}-RESERVED.md`);
 }
 
-function claimSlot(reportsDir, num, occupied, token) {
+function claimSlot(reportsDir, num, occupied, token, ownerId = null) {
   if (occupied.has(num)) return false;
   try {
     writeFileSync(sentinelPath(reportsDir, num), JSON.stringify({
       pid: process.pid,
       token,
+      ...(ownerId ? { owner_id: ownerId } : {}),
       created_at: new Date().toISOString(),
     }), { flag: 'wx' });
     return true;
@@ -136,10 +137,11 @@ function readSentinelOwner(sentinel) {
   }
 }
 
-function releaseSlot(reportsDir, num, { token, force = false } = {}) {
+function releaseSlot(reportsDir, num, { token, ownerId, force = false } = {}) {
   const sentinel = sentinelPath(reportsDir, num);
   try {
-    if (!force && readSentinelOwner(sentinel)?.token !== token) return false;
+    const owner = readSentinelOwner(sentinel);
+    if (!force && owner?.token !== token && (!ownerId || owner?.owner_id !== ownerId)) return false;
     unlinkSync(sentinel);
     return true;
   } catch (err) {
@@ -183,6 +185,18 @@ export async function reserveReportNumbers(count = 1, options = {}) {
   });
 
   try {
+    if (options.ownerId && count === 1 && existsSync(reportsDir)) {
+      for (const name of readdirSync(reportsDir)) {
+        if (!/^\d+-RESERVED\.md$/.test(name)) continue;
+        const owner = readSentinelOwner(join(reportsDir, name));
+        if (owner?.owner_id !== options.ownerId) continue;
+        const num = Number(name.match(/^(\d+)-/)?.[1]);
+        if (!Number.isSafeInteger(num) || num < 1) continue;
+        const recovered = [num];
+        Object.defineProperty(recovered, RESERVATION_TOKEN, { value: owner.token });
+        return recovered;
+      }
+    }
     let occupied = collectOccupied(reportsDir, trackerPath);
     let base = highestNumber(occupied) + 1;
     const token = randomUUID();
@@ -195,7 +209,7 @@ export async function reserveReportNumbers(count = 1, options = {}) {
       const claimed = [];
       let failedAt = null;
       for (let num = base; num <= end; num++) {
-        if (claimSlot(reportsDir, num, occupied, token)) {
+        if (claimSlot(reportsDir, num, occupied, token, options.ownerId)) {
           claimed.push(num);
         } else {
           failedAt = num;
@@ -232,8 +246,10 @@ export async function releaseReportNumbers(numbers, options = {}) {
     }
   }
   const force = options.force === true;
-  const token = options.reservationToken || numbers?.[RESERVATION_TOKEN];
-  if (!force && !token) throw new Error('Reservation ownership token is required for release');
+  const tokenValue = options.reservationToken || numbers?.[RESERVATION_TOKEN];
+  const token = typeof tokenValue === 'object' ? tokenValue.token : tokenValue;
+  const ownerId = options.ownerId || (typeof tokenValue === 'object' ? tokenValue.owner_id : null);
+  if (!force && !token && !ownerId) throw new Error('Reservation ownership token or ownerId is required for release');
   if (!existsSync(reportsDir)) return 0;
 
   const trackerPath = trackerPathFor(options);
@@ -246,7 +262,7 @@ export async function releaseReportNumbers(numbers, options = {}) {
   });
   try {
     return values.reduce(
-      (removed, num) => removed + Number(releaseSlot(reportsDir, num, { token, force })),
+      (removed, num) => removed + Number(releaseSlot(reportsDir, num, { token, ownerId, force })),
       0,
     );
   } finally {
@@ -277,6 +293,7 @@ export async function gcStaleReportReservations(options = {}) {
       try {
         if (now - statSync(fullPath).mtimeMs > maxAgeMs) {
           const owner = readSentinelOwner(fullPath);
+          if (owner?.owner_id) continue;
           if (owner?.pid && processIsAlive(owner.pid)) continue;
           unlinkSync(fullPath);
           removed++;

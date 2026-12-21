@@ -40,6 +40,7 @@
 //     NAME/EXPERIENCE/EDUCATION — so this case must degrade to the cosmetic
 //     bare-header bug, never to a truncated CV.
 import { readFileSync, readdirSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { join } from 'path';
 import { pass, fail, ROOT } from './helpers.mjs';
 import { stripEmptySections } from '../cv-sections-core.mjs';
@@ -90,23 +91,36 @@ const TEMPLATES = [
 // five named templates at once. Neither omission could fail a test, because an
 // uncovered template runs no assertions at all.
 //
-// So the list of templates is declared, and membership is checked against
-// disk. A CV template is identified by the `{{EXPERIENCE}}` placeholder that
-// cv-templates.mjs requires of every one (see `required` there), which is why
-// cover-letter-template.html is correctly not swept up. Adding a template
-// without adding it here fails loudly, right here, naming the file.
-const shippedCvTemplates = readdirSync(join(ROOT, 'templates'))
+// So the matrix is checked against files tracked by Git AND present on disk.
+// User-local, untracked variants are selectable templates, not shipped code.
+// Staged new templates count as tracked too: adding a shared template without
+// registering it still fails before commit. The EXPERIENCE placeholder keeps
+// cover letters out of the CV matrix.
+const onDiskCvTemplates = readdirSync(join(ROOT, 'templates'))
   .filter((f) => /\.(html|tex)$/.test(f))
   .filter((f) => readFileSync(join(ROOT, 'templates', f), 'utf-8').includes('{{EXPERIENCE}}'))
   .map((f) => `templates/${f}`)
   .sort();
 const covered = new Set(TEMPLATES.map((t) => t.file));
-const uncovered = shippedCvTemplates.filter((f) => !covered.has(f));
-const phantom = [...covered].filter((f) => !shippedCvTemplates.includes(f));
+let trackedTemplatePaths = null;
+try {
+  const paths = execFileSync('git', ['ls-files', '--cached', '-z', '--', 'templates/'], {
+    cwd: ROOT, encoding: 'utf-8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
+  }).split('\0').filter(Boolean);
+  if (paths.length === 0) throw new Error('Git returned no tracked templates.');
+  trackedTemplatePaths = new Set(paths);
+} catch {
+  fail('cannot verify shipped CV template coverage: Git must list the tracked templates');
+}
 
-if (uncovered.length === 0) pass(`every shipped CV template is in the matrix (${shippedCvTemplates.length} on disk)`);
-else fail(`shipped CV templates missing from TEMPLATES — they run zero assertions: ${uncovered.join(', ')}`);
+if (trackedTemplatePaths !== null) {
+  const shippedCvTemplates = onDiskCvTemplates.filter((f) => trackedTemplatePaths.has(f));
+  const uncovered = shippedCvTemplates.filter((f) => !covered.has(f));
+  if (uncovered.length === 0) pass(`every shipped CV template is in the matrix (${shippedCvTemplates.length} tracked on disk)`);
+  else fail(`shipped CV templates missing from TEMPLATES — they run zero assertions: ${uncovered.join(', ')}`);
+}
 
+const phantom = [...covered].filter((f) => !onDiskCvTemplates.includes(f));
 if (phantom.length === 0) pass('every template in the matrix exists on disk');
 else fail(`TEMPLATES names templates that are not on disk: ${phantom.join(', ')}`);
 

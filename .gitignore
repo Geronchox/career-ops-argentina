@@ -17,7 +17,7 @@ data/parser-output/**
 !data/parser-output/**/
 !data/parser-output/.gitkeep
 !data/parser-output/**/.gitkeep
-reports/*.md
+reports/**
 !reports/.gitkeep
 output/*
 !output/.gitkeep
@@ -56,6 +56,7 @@ writing-samples/*
 
 # User config and customization (never auto-updated)
 config/profile.yml
+templates/cv-template.legible.html
 config/cv-facts.json
 config/benchmarks.yml
 # Fork-local path declarations — this checkout's own files, read by
@@ -78,6 +79,9 @@ plugins.lock
 
 # Secrets (never commit — use .env.example as template)
 .env
+.env.*
+!.env.example
+!**/.env.example
 # Universal safety net — protects ALL checkouts/branches, incl. untracked subprojects
 # (e.g. web/ before it graduates to main). Never commit local env files or TS build caches.
 **/.env.local

@@ -15,6 +15,12 @@ import { tmpdir } from 'os';
 import { fileURLToPath, pathToFileURL } from 'url';
 import * as yaml from 'js-yaml';
 import { flagValue, hasFlag } from './lib/cli-flags.mjs';
+import {
+  TITLE_FILTER_FIELDS,
+  validateContentFilterBlock,
+  validateFilterProfiles,
+  validateTitleFilterBlock,
+} from './scan-filter-policy.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PROVIDERS_DIR = join(ROOT, 'providers');
@@ -116,8 +122,6 @@ async function loadProviderIds() {
   return ids;
 }
 
-const TITLE_FILTER_FIELDS = ['positive', 'negative', 'seniority_boost'];
-
 export async function validatePortalsConfig(config, { providerIds = new Set() } = {}) {
   const errors = [];
   const warnings = [];
@@ -128,13 +132,7 @@ export async function validatePortalsConfig(config, { providerIds = new Set() } 
   }
 
   if (config.title_filter !== undefined) {
-    if (!isObject(config.title_filter)) {
-      add(errors, 'title_filter', 'title_filter must be an object');
-    } else {
-      validateKeywordList(config.title_filter.positive, 'title_filter.positive', errors);
-      validateKeywordList(config.title_filter.negative, 'title_filter.negative', errors);
-      validateKeywordList(config.title_filter.seniority_boost, 'title_filter.seniority_boost', errors);
-    }
+    validateTitleFilterBlock(config.title_filter, 'title_filter', errors);
   }
 
   // Optional per-scanner override consumed only by scan-ats-full.mjs. Same
@@ -174,36 +172,12 @@ export async function validatePortalsConfig(config, { providerIds = new Set() } 
   }
 
   if (config.content_filter !== undefined) {
-    if (!isObject(config.content_filter)) {
-      add(errors, 'content_filter', 'content_filter must be an object');
-    } else {
-      validateKeywordList(config.content_filter.positive, 'content_filter.positive', errors);
-      validateKeywordList(config.content_filter.negative, 'content_filter.negative', errors);
-      if (config.content_filter.by_title_keyword !== undefined) {
-        if (!isObject(config.content_filter.by_title_keyword)) {
-          add(errors, 'content_filter.by_title_keyword', 'by_title_keyword must be an object keyed by title_filter.positive keyword');
-        } else {
-          const titlePositive = new Set(
-            (Array.isArray(config.title_filter?.positive) ? config.title_filter.positive : [])
-              .filter(k => typeof k === 'string')
-              .map(k => k.trim().toLowerCase())
-          );
-          for (const [kw, rule] of Object.entries(config.content_filter.by_title_keyword)) {
-            const path = `content_filter.by_title_keyword.${kw}`;
-            if (!titlePositive.has(kw.trim().toLowerCase())) {
-              add(warnings, path, `"${kw}" does not match any title_filter.positive keyword and will never apply`);
-            }
-            if (!isObject(rule)) {
-              add(errors, path, 'must be an object with positive/negative keyword lists');
-              continue;
-            }
-            validateKeywordList(rule.positive, `${path}.positive`, errors);
-            validateKeywordList(rule.negative, `${path}.negative`, errors);
-          }
-        }
-      }
-    }
+    validateContentFilterBlock(config.content_filter, 'content_filter', config.title_filter, errors, warnings);
   }
+
+  const profileIssues = validateFilterProfiles(config);
+  errors.push(...profileIssues.errors);
+  warnings.push(...profileIssues.warnings);
 
   if (config.visa_filter !== undefined) {
     if (!isObject(config.visa_filter)) {

@@ -32,6 +32,14 @@ See "Untrusted External Content" in `AGENTS.md` / `CLAUDE.md` / `CODEX.md` for t
 **RULE: NEVER claim the user authored a project, repo, library, tool, framework, or open-source artefact unless explicitly attributed to them in cv.md or article-digest.md.** Tool-of-trade conflation (user uses X → user built X) is the most common fabrication pattern and is forbidden.
 **RULE: Keywords get reformulated, never fabricated.** Reorder, reframe, emphasise — but never invent. If a claim isn't backed by an in-scope file, ask the user. If no answer, omit. Silence on a topic beats manufactured detail.
 
+## Evidence Precedence (HARD GATE)
+
+- Deterministic capture fields are authoritative for posting status, listing location, workplace type, and their evidence. They override triage prose, model inference, search snippets, and general company policy. `unknown` stays `unknown`: a country-wide location, an "All Levels" title, or the absence of an office address does not prove remote work.
+- A triage score and reason are routing hints only. Re-evaluate A-G from the JD and source files; never copy a triage inference into the report as fact.
+- Use conservative entailment for candidate-facing claims. A rewritten claim may be shorter or less specific than its source, never stronger. Do not add URLs, awards, outcomes, adjectives of proficiency, schedules, collaboration details, deployment history, or future commitments that the source does not directly support.
+- Compensation bands stay attached to the levels the JD names. A Mid or Senior range is not a Junior range merely because the title says "All Levels".
+- External research is evidence only when the report includes a direct URL to the source actually opened. Search-result snippets and uncited summaries are not proof; mark the point unverified or omit it.
+
 ---
 
 ## Spend Tier (Model Routing)
@@ -78,7 +86,7 @@ The evaluation scores five dimensions, integrated into one global score of 1-5. 
 - Below 3.5 → Recommend against applying (see Ethical Use in AGENTS.md)
 
 **How to score the "Cultural signals" dimension:**
-1. Read `culture_screen.require` from `config/profile.yml`. If `culture_screen` is missing or empty, skip the structural capping and score the dimension qualitatively based on company size, remote policy, and stability.
+1. Use `culture_screen.require` from `config/profile.yml`. If `culture_screen` is missing or empty, skip the structural capping and score the dimension qualitatively based on company size, remote policy, and stability.
 2. Actively look for evidence in the JD + Block G company research corresponding to those requirements (e.g., team size mentions, org-chart depth/manager layers, meeting-culture language, company stage).
 3. **If most `require` criteria have positive evidence** → score 4-5.
 4. **If some criteria have positive evidence, and none are contradicted** → score 3.
@@ -159,7 +167,7 @@ Classify every offer into one of these types (or hybrid of 2):
 | AI Forward Deployed | "client-facing", "deploy", "prototype", "fast delivery", "field" |
 | AI Transformation | "change management", "adoption", "enablement", "transformation" |
 
-After detecting archetype, read `modes/_profile.md` for the user's specific framing and proof points for that archetype.
+After detecting archetype, use `modes/_profile.md` for the user's specific framing and proof points for that archetype.
 
 ## Global Rules
 
@@ -216,4 +224,3 @@ A mode may tell you to run work in a background subagent (e.g. `scan`, or parall
 - Working demo + metrics > perfection
 - Apply sooner > learn more
 - 80/20 approach, timebox everything
-

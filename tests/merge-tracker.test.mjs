@@ -32,7 +32,7 @@ function runMerge(additions) {
  * and exit code, and which TSVs the run archived into merged/.
  *
  * @param {Record<string,string>} additions - TSV filename → file content.
- * @param {{rows?: string, header?: string, keepWorkspace?: boolean, reuse?: object}} [opts] -
+ * @param {{rows?: string, header?: string, keepWorkspace?: boolean, reuse?: object, missingTracker?: boolean}} [opts] -
  *   Seed rows appended to the tracker header, or a replacement header (used to
  *   build a tracker whose table separator row is missing). `keepWorkspace`
  *   leaves the temp dir on disk and returns it, and `reuse` runs against a
@@ -46,7 +46,9 @@ function runMergeDetailed(additions, opts = {}) {
     const tracker = join(work, 'applications.md');
     const addsDir = join(work, 'adds');
     mkdirSync(addsDir, { recursive: true });
-    writeFileSync(tracker, (opts.header ?? TRACKER_HEADER) + (opts.rows ?? ''));
+    if (!opts.missingTracker) {
+      writeFileSync(tracker, (opts.header ?? TRACKER_HEADER) + (opts.rows ?? ''));
+    }
     // On a reused workspace the pending TSVs are already on disk from the
     // aborted run; rewriting them would defeat the point of replaying them.
     if (!opts.reuse) {
@@ -84,7 +86,7 @@ function runMergeDetailed(additions, opts = {}) {
     }
     const mergedDir = join(addsDir, 'merged');
     return {
-      tracker: readFileSync(tracker, 'utf-8'),
+      tracker: existsSync(tracker) ? readFileSync(tracker, 'utf-8') : '',
       output,
       exitCode,
       killedBy,
@@ -103,6 +105,19 @@ function dataRows(trackerText) {
 }
 
 try {
+  const fresh = runMergeDetailed({
+    '1-fresh.tsv': '1\t2026-09-07\tFresh Co\tMobile Engineer\tEvaluated\t4.2/5\t✅\t[1](reports/001-fresh.md)\tgrounded evaluation\thttps://jobs.example/fresh/1\n',
+  }, { missingTracker: true });
+  const freshRow = fresh.tracker.split('\n').find(l => /\bFresh Co\b/.test(l)) || '';
+  if (/\| Notes \| URL \|/.test(fresh.tracker)
+      && /https:\/\/jobs\.example\/fresh\/1/.test(freshRow)
+      && /Initialized .*URL-aware tracker schema/.test(fresh.output)
+      && fresh.archived.includes('1-fresh.tsv')) {
+    pass('a missing tracker is initialized with the canonical URL-aware schema before merging');
+  } else {
+    fail(`fresh tracker initialization failed: ${fresh.output.trim()} | ${freshRow.trim()}`);
+  }
+
   // TSV column order is status-BEFORE-score (per the batch TSV contract).
   // "Hired" is canonical (states.yml) — the merge must keep it, not downgrade
   // it to "Evaluated" the way an unrecognized status would be.

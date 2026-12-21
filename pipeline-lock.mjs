@@ -198,7 +198,7 @@ export const RECOVER_STALE = 'stale';
 export const RECOVER_VANISHED = 'vanished';
 export const RECOVER_LIVE = 'live';
 
-export function lockRecoveryVerdict(lockDir, staleMs) {
+export function lockRecoveryVerdict(lockDir, staleMs, options = {}) {
   const { inspected, owner } = readLockOwner(lockDir);
   // Unreadable is not ownerless. A stamp this process could not read proves
   // nothing about whether its holder is alive, and falling through to the age
@@ -206,6 +206,7 @@ export function lockRecoveryVerdict(lockDir, staleMs) {
   // #2984 applied to the stat below, one step earlier in the same function.
   if (!inspected) return RECOVER_LIVE;
   if (owner?.pid) return processIsAlive(owner.pid) ? RECOVER_LIVE : RECOVER_STALE;
+  if (options.allowOwnerlessRecovery === false) return RECOVER_LIVE;
   try {
     return Date.now() - statSync(lockDir).mtimeMs > Math.max(staleMs, OWNERLESS_GRACE_MS)
       ? RECOVER_STALE
@@ -327,6 +328,7 @@ function lockFingerprint(lockDir) {
  * @param {number} [options.retryMs=80] - Delay between acquisition attempts.
  * @param {number} [options.staleMs=30000] - Age threshold for a lock with no readable owner, floored at OWNERLESS_GRACE_MS.
  * @param {number} [options.maxWaitMs] - Absolute ceiling on waiting, however much progress the lock makes. Defaults to 10x timeoutMs.
+ * @param {boolean} [options.allowOwnerlessRecovery=true] - Set false for durable locks that must never be reclaimed by age alone.
  */
 export async function acquirePipelineLock(pipelinePath, options = {}) {
   // Env overrides let a caller several frames up the stack (a test driving
@@ -501,7 +503,9 @@ export async function acquirePipelineLock(pipelinePath, options = {}) {
           // rechecked. A path that changed underneath us is left alone; we go
           // back and compete for it normally.
           const judged = statOrNull(lockDir);
-          if (judged && lockRecoveryVerdict(lockDir, staleMs) === RECOVER_STALE
+          if (judged && lockRecoveryVerdict(lockDir, staleMs, {
+            allowOwnerlessRecovery: options.allowOwnerlessRecovery !== false,
+          }) === RECOVER_STALE
             && sameLockDirectory(judged, statOrNull(lockDir) ?? {})) {
             if (rmLockArtifactSync(lockDir)) {
               continue; // retry acquisition immediately, still holding the guard's decision
