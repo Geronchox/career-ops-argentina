@@ -97,7 +97,7 @@
   "license": "MIT",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
-    "dotenv": "^18.0.7",
+    "dotenv": "^18.0.10",
     "js-yaml": "^5.4.1",
     "playwright": "1.63.0"
   }
